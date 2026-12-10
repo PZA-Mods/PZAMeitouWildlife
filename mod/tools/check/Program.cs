@@ -35,6 +35,8 @@ static class P
         Folding(a.Length > 1 ? a[1] : @"C:\Program Files (x86)\Steam\steamapps\common\Kenshi");
         Froxlotls(dir, a.Length > 1 ? a[1] : @"C:\Program Files (x86)\Steam\steamapps\common\Kenshi");
         Stilts(dir);
+        Shots();
+        Sounds(dir);
         Flight();
         Console.WriteLine(s_bad == 0 ? "RESULT: PASS" : $"RESULT: FAIL ({s_bad})");
         return s_bad == 0 ? 0 : 1;
@@ -600,10 +602,12 @@ static class P
         Expect(FrogMesh.ParseAnim(FrogMesh.AnimName(2, 0.55f), out int ac, out int af) && ac == 2 && af == 5 && !FrogMesh.ParseAnim(FrogMesh.PoseName(3), out _, out _)
                && FrogMesh.AnimName(9, 7) == FrogMesh.AnimName(2, 0.999f), "frog animation names round-trip, clamped");
         var anims = new List<(int, float)>();
-        foreach (var (st, clk, l) in new[] { (FrogState.Sit, 0f, 0f), (FrogState.Hop, 0.15f, 0.3f), (FrogState.Leap, -0.1f, 0.5f), (FrogState.Leap, 0.25f, 0.5f), (FrogState.Dive, 0.1f, 0.25f) })
+        foreach (var (st, clk, l) in new[] { (FrogState.Sit, 0f, 0f), (FrogState.Hop, 0.15f, 0.3f), (FrogState.Leap, -0.1f, 0.5f), (FrogState.Leap, 0.25f, 0.5f), (FrogState.Dive, 0.1f, 0.25f), (FrogState.Dive, 1.65f, 0.25f) })
             anims.Add(FrogPreset.Animation(st, clk, l, 0.7f));
-        Expect(anims[0].Item1 == 0 && anims[1] == (1, 0.5f) && anims[2].Item1 == 0 && anims[3] == (2, 0.5f) && anims[4].Item1 == 2,
-            "frog animations: idle sitting and in the startle, walk for a hop, run for the leap and the dive");
+        Expect(anims[0].Item1 == FrogPreset.ClipIdle && anims[1] == (FrogPreset.ClipHop, 0.5f) && anims[2].Item1 == FrogPreset.ClipIdle && anims[3] == (FrogPreset.ClipLeap, 0.5f)
+               && anims[4].Item1 == FrogPreset.ClipSwim && MathF.Abs(anims[5].Item2 - 0.5f) < 1e-4f && FrogMesh.GorilloClip(FrogPreset.ClipSwim, 0.3f) == (2, 0.999f),
+            "frog animations: idle sitting and in the startle, the hop, the leap, the dive swims (its stroke looping); the Gorillo holds its run's last frame for it");
+        Frogillo(dir);
         string meshes = Path.Combine(kenshi, "data", "animal", "meshes");
         if (!Directory.Exists(meshes))
         {
@@ -652,8 +656,91 @@ static class P
         }
     }
 
+    /// <summary>0.13.0 (user 2026-11-27): the Frogillo's bake (Mesh2Motion's fox rig on PZA's model), its colours and names.</summary>
+    static void Frogillo(string dir)
+    {
+        Console.WriteLine("== the Frogillo (0.13.0)");
+        string bake = Path.Combine(dir, "assets", "frog", "frogillo.pzaf");
+        var a = FroxAsset.Read(File.ReadAllBytes(bake), FrogMesh.BakeMagic);
+        var counts = a.Frames.Select(c => c.Length).ToArray();
+        Expect(a.Vertices > 1000 && a.Indices.Length % 3 == 0 && a.Indices.All(i => i < a.Vertices) && a.Frames.Length == 4 && counts.All(n => n >= 8)
+               && MathF.Abs(a.Seconds[FrogPreset.ClipIdle] - FrogPreset.IdleCycle) < 1e-3f && MathF.Abs(a.Seconds[FrogPreset.ClipSwim] - FrogPreset.SwimCycle) < 1e-3f,
+            $"Frogillo bake: {a.Vertices} vertices, {a.Indices.Length / 3} triangles, idle/hop/leap/swim {string.Join("/", counts)} frames, its idle and swim loops match FrogPreset's");
+        bool finite = a.Frames.All(c => c.All(f => f.P.All(WildCore.Finite) && f.N.All(WildCore.Finite)));
+        var sit = a.Frames[FrogPreset.ClipIdle][0].P;
+        float lo = sit.Min(v => v.Y), tall = sit.Max(v => v.Y) - lo, len = sit.Max(v => v.Z) - sit.Min(v => v.Z);
+        // the idle and the hop's ends stand on the sit's ground; nothing flies off (the game moves the frog: every clip is in place)
+        float groundIdle = a.Frames[FrogPreset.ClipIdle].Max(f => MathF.Abs(f.P.Min(v => v.Y)));
+        float groundHop = Math.Max(MathF.Abs(a.Frames[FrogPreset.ClipHop][0].P.Min(v => v.Y)), MathF.Abs(a.Frames[FrogPreset.ClipHop][^1].P.Min(v => v.Y)));
+        float spread = a.Frames.SelectMany(c => c).Max(f => f.P.Max(v => MathF.Max(MathF.Abs(v.X), MathF.Abs(v.Z))));
+        Expect(finite && MathF.Abs(lo) < 0.02f && groundIdle < 0.06f && groundHop < 0.06f && tall > 2.6f && tall < 3.4f && MathF.Abs(len - a.Length) < 0.05f && spread < 4,
+            $"Frogillo frames: finite, sitting {tall:0.00} units tall and {len:0.00} long, feet at 0 (idle off by {groundIdle:0.000}, hop ends {groundHop:0.000}), in place (all within {spread:0.0} units)");
+        // the clips move: the hop's middle, the leap's middle and the swim's push differ from the sit
+        float Moved(int clip, int frame) => a.Frames[clip][frame].P.Zip(sit).Max(z => Vector3.Distance(z.First, z.Second));
+        Expect(Moved(FrogPreset.ClipHop, counts[1] / 2) > 0.3f && Moved(FrogPreset.ClipLeap, counts[2] / 2) > 1 && Moved(FrogPreset.ClipSwim, 3) > 0.5f,
+            $"Frogillo clips move (hop {Moved(FrogPreset.ClipHop, counts[1] / 2):0.00}, leap {Moved(FrogPreset.ClipLeap, counts[2] / 2):0.00}, swim {Moved(FrogPreset.ClipSwim, 3):0.00} units at most)");
+        var m = a.Mesh(FrogPreset.ClipLeap, 5);
+        Expect(m.SubMeshes[0].VertexData!.ReadPositions()!.Length == a.Vertices && m.SubMeshes[0].Indices.Indices.Length == a.Indices.Length, "Frogillo frame mesh whole");
+        // the colours: the alpha is the gloss, matte skin and wet eyes
+        string png = Path.Combine(dir, "assets", "frog", "textures", "mire.png");
+        var img = Meitou.Data.Textures.TextureLoader.LoadFile(png, false).Levels[0];
+        int n = img.Width * img.Height, matte = 0, wet = 0;
+        for (int i = 0; i < n; i++)
+        {
+            byte al = img.Pixels[4 * i + 3];
+            if (al <= 60) matte++;
+            else if (al >= 200) wet++;
+        }
+        Expect(img.Width == 512 && img.Height == 512 && matte > n * 0.97 && wet > 50 && wet < n / 100,
+            $"Frogillo colours: 512 px, matte skin ({100f * matte / n:0.0}% at gloss <= 60), wet eyes ({wet} texels)");
+        Expect(File.Exists(Path.Combine(dir, "assets", "frog", "CREDITS.md")), "Frogillo credit shipped");
+        // names
+        Expect(FrogMesh.ParseBake(FrogMesh.BakeName(2, 0.55f, counts), counts, out int bc, out int bf) && bc == 2 && bf == (int)(0.55f * counts[2])
+               && FrogMesh.BakeName(9, 7, counts) == FrogMesh.BakeName(3, 0.999f, counts) && FrogMesh.BakeName(-3, float.NaN, counts) == FrogMesh.BakeName(0, 0, counts)
+               && !FrogMesh.ParseBake(FrogMesh.AnimName(1, 0.5f), counts, out _, out _) && !FrogMesh.ParseAnim(FrogMesh.BakeName(1, 0.5f, counts), out _, out _),
+            "Frogillo frame names round-trip, clamped, never taken for the Gorillo's (or the other way)");
+        bool threw = false, threw2 = false;
+        try { FroxAsset.Read(File.ReadAllBytes(bake)); } catch (InvalidDataException) { threw = true; }
+        try { FroxAsset.Read(File.ReadAllBytes(Path.Combine(dir, "assets", "froxlotl", "froxlotl.pzaf")), FrogMesh.BakeMagic); } catch (InvalidDataException) { threw2 = true; }
+        Expect(threw && threw2, "the froxlotl's reader and the Frogillo's each refuse the other's bake");
+    }
+
     /// <summary>0.7.0 (user 2026-11-27: "smoother ... less janky wing flapping", the same for the frogs): wing poses, the beat, the smooth
     /// landing and take-off, free birds' beats, frog poses and the Gorillo frog.</summary>
+    static void Sounds(string dir)
+    {
+        Console.WriteLine("== water sounds (0.14.0)");
+        foreach (var file in new[] { SoundPlan.Plop, SoundPlan.Splash })
+        {
+            string path = Path.Combine(dir, file.Replace('/', Path.DirectorySeparatorChar));
+            bool ok = File.Exists(path);
+            int channels = 0, bits = 0, rate = 0, format = 0;
+            float seconds = 0;
+            if (ok)
+            {
+                var b = File.ReadAllBytes(path);
+                ok = b.Length > 44 && System.Text.Encoding.ASCII.GetString(b, 0, 4) == "RIFF" && System.Text.Encoding.ASCII.GetString(b, 8, 4) == "WAVE";
+                if (ok)
+                {
+                    format = BitConverter.ToInt16(b, 20); channels = BitConverter.ToInt16(b, 22); rate = BitConverter.ToInt32(b, 24); bits = BitConverter.ToInt16(b, 34);
+                    seconds = (b.Length - 44) / (float)(rate * channels * bits / 8);
+                }
+            }
+            Expect(ok && format == 1 && bits == 16 && seconds is > 0.05f and <= 20, $"{file}: shipped, 16-bit PCM ({channels} channel, {rate} Hz), {seconds:0.00} s (Meitou takes up to 20 s)");
+        }
+        Expect(File.Exists(Path.Combine(dir, "assets", "sounds", "CREDITS.md")), "water sounds' credit shipped");
+        var near = new List<Vector3> { new(1, 100, 2), new(5, 100, 9), new(float.NaN, 0, 0), new(8, 100, -3), new(9, 100, 9), new(0, 100, 0) };
+        var plops = SoundPlan.Plan(near, SoundPlan.Kind.Frog);
+        var strike = SoundPlan.Plan([new Vector3(3, 97, 4)], SoundPlan.Kind.Stilt);
+        Expect(plops.Count == SoundPlan.PerFrame && plops.All(x => x.File == SoundPlan.Plop && WildCore.Finite(x.At)) && plops.Select(x => x.Volume).Distinct().Count() > 1
+               && strike.Count == 1 && strike[0].File == SoundPlan.Splash && SoundPlan.Plan([], SoundPlan.Kind.Frox).Count == 0,
+            $"sound plan: six splashes (one not finite) give {plops.Count} plops at {string.Join(", ", plops.Select(x => x.Volume.ToString("0.00")))}; a stilt's strike the splash");
+        bool has = typeof(Meitou.Modding.ModContext).Assembly.GetType("Meitou.Modding.EffectAnchor") is { } anchor
+                   && typeof(Meitou.Modding.ModContext).GetMethod("PostSound", [typeof(string), anchor, typeof(float)]) is not null;
+        string line = SwampSounds.Setup(null!);
+        Expect(has == (SwampSounds.Missing is null), $"this Meitou {(has ? "has" : "lacks")} the loose-sound call: {line}");
+    }
+
     static void Stilts(string dir)
     {
         Console.WriteLine("== mire stilts (0.12.0)");
@@ -698,11 +785,12 @@ static class P
         var lastDraw = new Dictionary<long, StiltDraw>();
         string worstAt = "";
         var seen = new HashSet<StiltState>();
-        for (int i = 0; i < 30 * 300; i++)
+        for (int i = 0; i < 30 * 900; i++)
         {
             core.Step(1f / 30, focus, 12, true, lagoon, []);
             foreach (var s in core.All)
             {
+                if (Environment.GetEnvironmentVariable("PZA_TRACE") == "1" && (!seen.Contains(s.State) || i % 900 == 0)) Console.WriteLine($"  trace t={i / 30f:0} id={s.Id % 1000} {s.State} pos=({s.Pos.X:0},{s.Pos.Y:0},{s.Pos.Z:0}) timer={s.Timer:0.0}");
                 seen.Add(s.State);
                 if (s.State is StiltState.Idle or StiltState.Wade or StiltState.Hunt)
                     wrongGround = Math.Max(wrongGround, MathF.Abs(s.Pos.Y - lagoon(s.Pos.X, s.Pos.Z)) + (core.Shallow(lagoon(s.Pos.X, s.Pos.Z)) ? 0 : 1000));
@@ -719,7 +807,7 @@ static class P
             }
             foreach (var s in core.All) if (s.State == StiltState.Away) lastLow.Remove(s.Id);
         }
-        Expect(seen.IsSupersetOf([StiltState.Arrive, StiltState.Land, StiltState.Idle, StiltState.Wade, StiltState.Hunt, StiltState.TakeOff, StiltState.Leave]),
+        Expect(seen.IsSupersetOf([StiltState.Arrive, StiltState.Land, StiltState.Idle, StiltState.Wade, StiltState.Hunt, StiltState.TakeOff, StiltState.Climb, StiltState.Circle, StiltState.Leave]),
             "stilts live a whole visit alone: " + string.Join(" ", seen.Order()));
         Expect(wrongGround < 0.01f, $"stilts on the ground stand on the shallows' floor, never on land or in deep water (worst {wrongGround:0.000})");
         Expect(belowInAir <= 0, $"stilts in the air never dip under the ground (worst {belowInAir:0.0} units)");
@@ -742,11 +830,46 @@ static class P
         c2.Step(1f / 30, focus, 12, true, lagoon, walker);
         var flown = c2.All.First(s => s.Id == landed.Id);
         Expect(flown.State == StiltState.TakeOff, $"someone 10 m off: it takes off at once ({flown.State})");
+        // the flight after it (0.15.0, user: "it has no actual flight path so it doesn't take to the sky"): it climbs out, away from them,
+        // then circles, then lands again elsewhere or flies far off; the drawn bird pitches up in the climb and banks into the circle
         var start = flown.Pos;
-        for (int i = 0; i < 30 * 6; i++) c2.Step(1f / 30, focus, 12, true, lagoon, walker);
-        flown = c2.All.First(s => s.Id == landed.Id);
-        Expect(flown.State == StiltState.Leave && flown.Pos.Y > start.Y + 50 && (flown.Pos.X - walker[0].X) < (start.X - walker[0].X) - 100,
-            $"then flies off, up {flown.Pos.Y - start.Y:0} units and away from them ({flown.State})");
+        float startAway = new Vector2(start.X - walker[0].X, start.Z - walker[0].Z).Length();
+        float high8 = 0, away8 = 0, noseUp = 0, climbFrames = 0, banked = 0, circleFrames = 0, vanishedAt = -1;
+        var seenFlight = new List<StiltState>();
+        Vector3 last = start;
+        for (int i = 0; i < 30 * 90; i++)
+        {
+            c2.Step(1f / 30, focus, 12, true, lagoon, walker);
+            var f = c2.All.First(x => x.Id == landed.Id);
+            if (seenFlight.Count == 0 || seenFlight[^1] != f.State) seenFlight.Add(f.State);
+            float body = f.Pos.Y + c2.AirLow * f.Scale - MathF.Max(lagoon(f.Pos.X, f.Pos.Z), 100);
+            if (i < 30 * 8 && f.State is StiltState.Climb or StiltState.Circle)
+            {
+                high8 = MathF.Max(high8, body);
+                away8 = new Vector2(f.Pos.X - walker[0].X, f.Pos.Z - walker[0].Z).Length();
+            }
+            var d = c2.Snapshot().FirstOrDefault(x => x.Id == landed.Id);
+            var rot = Quaternion.CreateFromYawPitchRoll(d.Yaw, d.Pitch, d.Roll);
+            if (f.State == StiltState.Climb && f.Forward.Y > 0.3f) { climbFrames++; if (Vector3.Transform(Vector3.UnitZ, rot).Y > 0.1f) noseUp++; }
+            if (f.State == StiltState.Circle && f.Clock > 3)
+            {
+                circleFrames++;
+                var lift = Vector3.Transform(Vector3.UnitY, rot);
+                var toCentre = new Vector2(f.Centre.X - f.Pos.X, f.Centre.Z - f.Pos.Z);
+                if (Vector2.Dot(new Vector2(lift.X, lift.Z), toCentre) > 0) banked++;
+            }
+            if (f.State == StiltState.Away) { vanishedAt = new Vector2(last.X - focus.X, last.Z - focus.Z).Length(); break; }
+            last = f.Pos;
+        }
+        Expect(high8 >= 250 && away8 >= startAway + 150,
+            $"after the take-off it climbs to {high8 / 10:0} m over the water within 8 s (wants 25 m) and {(away8 - startAway) / 10:0} m further from them (wants 15 m)");
+        Expect(seenFlight.Take(3).SequenceEqual([StiltState.TakeOff, StiltState.Climb, StiltState.Circle]) && seenFlight.Count > 3
+               && seenFlight[3] is StiltState.Leave or StiltState.Arrive,
+            "its flight: " + string.Join(" > ", seenFlight));
+        Expect(climbFrames > 10 && noseUp >= climbFrames * 0.9f && circleFrames > 30 && banked >= circleFrames * 0.8f,
+            $"drawn: nose up in {noseUp}/{climbFrames} climbing frames, banked into the circle in {banked}/{circleFrames}");
+        Expect(vanishedAt < 0 || vanishedAt >= StiltPreset.LeaveFar - 200,
+            vanishedAt < 0 ? "it landed again (or is still flying) after 90 s" : $"it is gone only {vanishedAt / 10:0} m out (never close by)");
         c2.Step(1f / 30, focus, 12, false, lagoon, walker);
         Expect(c2.ActiveCount == 0 && c2.Snapshot().Length == 0, "leaving the Swamp clears them");
         var frogs = new FrogCore(3) { WaterLevel = 100 };
@@ -930,6 +1053,69 @@ static class P
         return new Box(max - min, ps.All(WildCore.Finite), ps.Count, min);
     }
 
+    static void Shots()
+    {
+        Console.WriteLine("== shot birds (0.16.0, WildlifeApi for PZA's Air Combat)");
+        var core = new WildCore(11) { Ground = (x, z) => 0, WaterLevel = float.NegativeInfinity };
+        var handle = new object();
+        var b = core.Shoot(handle, new Vector3(0, 300, 0), Vector3.UnitZ, 300, 1);
+        Expect(b is not null && b.Phase == Phase.Shot && core.Shoot(handle, new Vector3(0, 300, 0), Vector3.UnitZ, 300, 1) is null
+               && core.Shoot(new object(), new Vector3(float.NaN, 0, 0), Vector3.UnitZ, 300, 1) is null,
+            "a hit bird goes limp (Shot); shot again or at a place that is not finite: nothing");
+        if (b is null) return;
+        float top = b.Position.Y, t = 0, landedAt = -1, turned = 0;
+        var f0 = b.Forward;
+        bool downOnce = false;
+        int justDowns = 0;
+        while (t < 80)
+        {
+            bool keep = core.Step(handle, b, 1f / 30);
+            t += 1f / 30;
+            top = MathF.Max(top, b.Position.Y);
+            turned = MathF.Max(turned, MathF.Acos(Math.Clamp(Vector3.Dot(f0, b.Forward), -1, 1)));
+            if (b.JustDown) { justDowns++; b.JustDown = false; }
+            if (b.Down && landedAt < 0) { landedAt = t; downOnce = MathF.Abs(b.Position.Y) < 1e-3f; }
+            if (!keep) break;
+        }
+        // a free fall from 30 m with the kick up: about 2.5 s with gravity alone; drag and the cap make it longer, never much
+        Expect(landedAt is > 1.5f and < 6 && downOnce && justDowns == 1 && top < 300 + 10 && turned > 1.5f,
+            $"from 30 m it tumbles ({turned:0.0} rad) and is down in {landedAt:0.0} s on the ground, reported once (kicked up at most {top - 300:0.0} units)");
+        Expect(t - landedAt >= ShotPreset.LieMin - 0.1f && t - landedAt <= ShotPreset.LieMax + 0.1f && !core.TryGet(handle, out _),
+            $"it lies {t - landedAt:0} s, then is let go (LieMin..LieMax)");
+        var many = new WildCore(12) { Ground = (x, z) => 0 };
+        int shot = 0;
+        for (int i = 0; i < ShotPreset.MaxShot + 10; i++) if (many.Shoot(new object(), new Vector3(i, 200, 0), Vector3.UnitX, 300, 1) is not null) shot++;
+        Expect(shot == ShotPreset.MaxShot && many.ShotCount == ShotPreset.MaxShot, $"at most {ShotPreset.MaxShot} down at once ({shot} of {ShotPreset.MaxShot + 10} taken)");
+        var water = new WildCore(13) { Ground = (x, z) => 50, WaterLevel = 100 };
+        var wb = water.Shoot(handle, new Vector3(0, 300, 0), Vector3.UnitZ, 300, 1)!;
+        for (int i = 0; i < 30 * 8 && !wb.Down; i++) water.Step(handle, wb, 1f / 30);
+        Expect(wb.Down && MathF.Abs(wb.Position.Y - 100) < 1e-3f, $"over water it comes down on the surface ({wb.Position.Y:0.0}, ground 50, water 100)");
+
+        WildlifeApi.Reset();
+        WildlifeApi.On = true;
+        var none = new List<(long, Vector3, Vector3)>();
+        WildlifeApi.Birds(none);
+        WildlifeApi.Publish([(7, new Vector3(0, 300, 0), Vector3.UnitZ), (8, new Vector3(100, 300, 0), Vector3.UnitZ), (9, new Vector3(float.NaN, 0, 0), Vector3.Zero), (10, new Vector3(0, 0, 900), Vector3.Zero)]);
+        int est = WildlifeApi.Hit(new Vector3(10, 300, 0), 50), wide = WildlifeApi.Hit(Vector3.Zero, 1e9f);
+        int bad = WildlifeApi.Hit(new Vector3(float.NaN, 0, 0), 50) + WildlifeApi.Hit(Vector3.Zero, -1) + WildlifeApi.Hit(Vector3.Zero, float.NaN);
+        int queued = WildlifeApi.TakeHits().Count;
+        for (int i = 0; i < WildlifeApi.MaxHits + 5; i++) WildlifeApi.Hit(Vector3.Zero, 10);
+        int capped = WildlifeApi.TakeHits().Count;
+        WildlifeApi.On = false;
+        var off = new List<(long, Vector3, Vector3)>();
+        WildlifeApi.Birds(off);
+        int offHit = WildlifeApi.Hit(new Vector3(0, 300, 0), 50);
+        WildlifeApi.On = true;
+        Expect(none.Count == 0 && est == 1 && wide == 2 && bad == 0 && queued == 2 && capped == WildlifeApi.MaxHits && off.Count == 0 && offHit == 0,
+            $"WildlifeApi: a hit's estimate counts the birds in reach ({est}); a huge radius is clamped to {WildlifeApi.MaxRadius} units ({wide}); bad input 0; "
+            + $"{queued} queued; at most {WildlifeApi.MaxHits} waiting ({capped}); off: no birds, hits 0");
+        var lay = new Vector3(100, 0, 100);
+        var gone = Driver.OutOfSight(lay, new Vector3(0, 600, 0));
+        Expect(Vector3.Distance(gone, new Vector3(0, 600, 0)) > 3500 && WildCore.Finite(Driver.OutOfSight(lay, new Vector3(float.NaN, 0, 0))),
+            $"a bird that has lain its time goes back to the game out of sight ({Vector3.Distance(gone, new Vector3(0, 600, 0)) / 10:0} m from the eye, high)");
+        WildlifeApi.Reset();
+    }
+
     static void Flight()
     {
         Console.WriteLine("== the real BirdFlocks with the patches (test terrain, one kind, no game host)");
@@ -1002,6 +1188,48 @@ static class P
         Expect(Driver.Core.HeldCount == 0 && flocks.CountIn(BirdFlocks.BirdState.Attracted) == 0, $"switched off: all {before} held birds go back to the game");
         for (int i = 0; i < 30 * 10; i++) flocks.Update(Dt, eye, Vector3.Zero, null);
         Expect(Driver.Core.HeldCount == 0, "and none is taken while off");
+        // shot birds through the real flocks (0.16.0): the API's copy, a hit, the fall, the downed report, the hand-back out of sight
+        Driver.On = true;
+        WildlifeApi.Reset();
+        for (int i = 0; i < 30 * 3; i++) flocks.Update(Dt, eye, Vector3.Zero, null);
+        var copy = new List<(long Id, Vector3 Position, Vector3 Velocity)>();
+        WildlifeApi.Birds(copy);
+        Expect(copy.Count > 0 && copy.All(x => WildCore.Finite(x.Position) && WildCore.Finite(x.Velocity) && Vector3.Distance(x.Position, eye) <= Driver.ApiReach),
+            $"WildlifeApi.Birds: {copy.Count} birds in the air near the eye, finite places and velocities");
+        if (copy.Count > 0)
+        {
+            var target = copy[0];
+            int estimate = WildlifeApi.Hit(target.Position, 45);
+            flocks.Update(Dt, eye, Vector3.Zero, null);
+            var shotNow = Driver.Core.Held.Where(p => p.Value.Phase == Phase.Shot).Select(p => p.Key).ToList();
+            var hit = shotNow.FirstOrDefault(h => Access.Id(h) == target.Id);
+            Expect(estimate >= 1 && hit is not null && Access.State(hit) == BirdFlocks.BirdState.Attracted,
+                $"Hit at a bird's place (radius 45): estimate {estimate}; next step {shotNow.Count} shot, the target among them, taken from the game's flight");
+            if (hit is not null)
+            {
+                var downed = new List<(long Id, Vector3 At)>();
+                float worst = 0;
+                for (int i = 0; i < 30 * 15 && downed.Count == 0; i++)
+                {
+                    flocks.Update(Dt, eye, Vector3.Zero, null);
+                    if (Driver.Core.TryGet(hit, out var hb)) worst = Math.Max(worst, Hills(hb.Position.X, hb.Position.Z) - Access.Position(hit).Y);
+                    WildlifeApi.TakeDowned(downed);
+                }
+                var down = downed.FirstOrDefault(d => d.Id == target.Id);
+                Expect(down.Id == target.Id && MathF.Abs(down.At.Y - Hills(down.At.X, down.At.Z)) < 0.01f && worst <= 0.001f,
+                    $"it falls and is reported down on the ground ({downed.Count} downed; never under the ground, {worst:0.000})");
+                var lay = Access.Position(hit);
+                for (int i = 0; i < 30 * (int)(ShotPreset.LieMax + 2) && Driver.Core.TryGet(hit, out _); i++) flocks.Update(Dt, eye, Vector3.Zero, null);
+                float fromEye = Vector3.Distance(Access.Position(hit), eye);
+                Expect(!Driver.Core.TryGet(hit, out _) && fromEye > 3500 && Access.Position(hit).Y > lay.Y + 500 && Access.State(hit) != BirdFlocks.BirdState.Attracted,
+                    $"after lying its time it is the game's again, put back out of sight ({fromEye / 10:0} m from the eye, {(Access.Position(hit).Y - lay.Y) / 10:0} m up)");
+            }
+        }
+        Driver.On = false;
+        var offCopy = new List<(long Id, Vector3 Position, Vector3 Velocity)>();
+        WildlifeApi.Birds(offCopy);
+        Expect(offCopy.Count == 0 && WildlifeApi.Hit(eye, 100) == 0, "Birds at carrion off: the API gives no birds and takes no hits");
+        WildlifeApi.Reset();
         Driver.On = true;
         Driver.Core.WaterLevel = savedWater;
         Driver.Core.Reset();

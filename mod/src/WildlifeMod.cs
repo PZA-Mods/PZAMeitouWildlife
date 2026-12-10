@@ -28,6 +28,7 @@ public sealed class WildlifeMod : IMod
 
         if (!Start(context.Harmony)) return;
         Log.Line(BiteEffects.Setup(context));
+        Log.Line(SwampSounds.Setup(context));
         context.AddDebugCommand(Strings.T("debug.toggle"), _ =>
         {
             Driver.Settings.Carrion = !Driver.Settings.Carrion;

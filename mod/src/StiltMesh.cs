@@ -89,12 +89,14 @@ public static class StiltMesh
         s_lastStep = now;
         if (Assets is null) return;
         Driver.StepStilts(dt);
-        BiteEffects.PlaySplashes(Driver.Stilts.TakeSplashes());
+        var splashes = Driver.Stilts.TakeSplashes();
+        BiteEffects.PlaySplashes(splashes);
+        SwampSounds.Play(splashes, SoundPlan.Kind.Stilt);
         foreach (var s in Driver.Stilts.Snapshot())
         {
             string name = PieceName(s.Mesh, s.Clip, s.Frame);
             if (centreOf(name) is not { } centre) continue;
-            var rotation = Quaternion.CreateFromYawPitchRoll(s.Yaw, 0, 0);
+            var rotation = Quaternion.CreateFromYawPitchRoll(s.Yaw, s.Pitch, s.Roll);     // banked and pitched in flight (0.15.0)
             pieces.Add(new DebrisPiece(name, s.Scale, rotation, s.Position + Vector3.Transform(centre * s.Scale, rotation), Id: s.Id));
         }
         Counters.Add("stilt.drawn");

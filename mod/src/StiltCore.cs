@@ -20,7 +20,19 @@ public static class StiltPreset
     public const float FleeRadius = 150;
     /// <summary>Flight: speed (units/s), where it comes from (units away), how high it cruises over the water line, how fast it climbs away
     /// (units/s) and for how long (s), how fast it turns in the air (rad/s).</summary>
-    public const float FlySpeed = 90, ArriveFrom = 900, Cruise = 120, Climb = 25, LeaveSeconds = 8, AirTurn = 1.2f;
+    public const float FlySpeed = 90, ArriveFrom = 900, Cruise = 120, AirTurn = 1.2f;
+    /// <summary>The flight after a take-off (0.15.0, user: "it has no actual flight path so it doesn't take to the sky"), as the carrion birds'
+    /// flee (WildCore): a steep climb away from the threat (ClimbUp of up for every 1 of away, at ClimbSpeed x FlySpeed, turning at most
+    /// ClimbTurn rad/s) to ClimbTopMin..ClimbTopMax over the ground (30-45 m) or for at most ClimbLongest s; then it circles CircleMin..CircleMax s
+    /// on a circle of CircleRadiusMin..CircleRadiusMax beyond the threat, turning at most CircleTurn rad/s; then, LandAgain of the time, it
+    /// glides down to new shallows clear of people (at least LandAgainFrom away), else it flies off, climbing gently (LeaveUp), and is gone
+    /// once LeaveFar from the camera's focus (250 m) or after LeaveLongest s.</summary>
+    public const float ClimbUp = 0.9f, ClimbSpeed = 1.15f, ClimbTurn = 2.0f, ClimbTopMin = 300, ClimbTopMax = 450, ClimbLongest = 9;
+    public const float CircleMin = 12, CircleMax = 25, CircleRadiusMin = 350, CircleRadiusMax = 600, CircleTurn = 1.0f;
+    public const float LandAgain = 0.5f, LandAgainFrom = 400, LeaveUp = 0.15f, LeaveFar = 2500, LeaveLongest = 45;
+    /// <summary>The drawn bird banks into its turns (BankGain rad per rad/s of turn, at most BankMax), easing at BankEase per s, and pitches
+    /// with its climb (PitchGain of the climb angle).</summary>
+    public const float BankGain = 0.7f, BankMax = 0.55f, BankEase = 4, PitchGain = 0.8f;
     /// <summary>In the air its body keeps at least AirClear over the ground under it (units; a hill on the way in or out).</summary>
     public const float AirClear = 5;
     /// <summary>Wing beats on the way in: flapping for the first FlapFirst s, then a burst of FlapBurst s every FlapEvery s (else gliding).</summary>
@@ -53,11 +65,12 @@ public sealed record StiltClips(
     public float TakeoffSeconds => TakeoffHeadSeconds + TakeoffTailSeconds;
 }
 
-public enum StiltState { Away = 1, Arrive = 2, Land = 3, Idle = 4, Wade = 5, Hunt = 6, TakeOff = 7, Leave = 8 }
+public enum StiltState { Away = 1, Arrive = 2, Land = 3, Idle = 4, Wade = 5, Hunt = 6, TakeOff = 7, Leave = 8, Climb = 9, Circle = 10 }
 
 /// <summary>Mesh 0 = standing (clips 0 idle, 1 wade, 2 hunt, 3 take-off head, 4 landing tail), 1 = flight (0 take-off tail, 1 flap,
 /// 2 glide, 3 landing head).</summary>
-public readonly record struct StiltDraw(long Id, Vector3 Position, float Yaw, float Scale, int Mesh, int Clip, int Frame);
+/// <summary>Pitch and Roll are the drawn bird's climb and bank (radians, CreateFromYawPitchRoll's).</summary>
+public readonly record struct StiltDraw(long Id, Vector3 Position, float Yaw, float Scale, int Mesh, int Clip, int Frame, float Pitch = 0, float Roll = 0);
 
 public sealed class StiltCore
 {
@@ -65,8 +78,8 @@ public sealed class StiltCore
     {
         public long Id;
         public StiltState State;
-        public Vector3 Pos, Spot, From;
-        public float Yaw, WantYaw, Scale, Clock, Timer, Anim, Ground;
+        public Vector3 Pos, Spot, From, Forward = Vector3.UnitZ, Centre, Away;
+        public float Yaw, WantYaw, Scale, Clock, Timer, Anim, Ground, Speed, Top, Radius, Pitch, Roll;
         public int HuntsLeft;
         public bool Struck;
     }
@@ -151,7 +164,8 @@ public sealed class StiltCore
         (int mesh, int clip, int frame) = s.State switch
         {
             StiltState.Arrive => Flapping(s.Clock) ? (1, 1, Frame(s.Anim, c.FlapSeconds, c.FlapFrames, true)) : (1, 2, Frame(s.Anim, c.GlideSeconds, c.GlideFrames, true)),
-            StiltState.Leave => (1, 1, Frame(s.Anim, c.FlapSeconds, c.FlapFrames, true)),
+            StiltState.Climb => (1, 1, Frame(s.Anim, c.FlapSeconds, c.FlapFrames, true)),
+            StiltState.Circle or StiltState.Leave => Flapping(s.Clock) ? (1, 1, Frame(s.Anim, c.FlapSeconds, c.FlapFrames, true)) : (1, 2, Frame(s.Anim, c.GlideSeconds, c.GlideFrames, true)),
             StiltState.Land => s.Clock < c.LandHeadSeconds
                 ? (1, 3, Frame(s.Clock, c.LandHeadSeconds, c.LandHeadFrames, false))
                 : (0, 4, Frame(s.Clock - c.LandHeadSeconds, c.LandTailSeconds, c.LandTailFrames, false)),
@@ -162,7 +176,8 @@ public sealed class StiltCore
             StiltState.Hunt => (0, 2, Frame(s.Clock, c.HuntSeconds, c.HuntFrames, false)),
             _ => (0, 0, Frame(s.Anim, c.IdleSeconds, c.IdleFrames, true)),
         };
-        return new StiltDraw(s.Id, s.Pos, s.Yaw, s.Scale, mesh, clip, frame);
+        bool air = s.State is StiltState.Climb or StiltState.Circle or StiltState.Leave or StiltState.Arrive;
+        return new StiltDraw(s.Id, s.Pos, s.Yaw, s.Scale, mesh, clip, frame, air ? s.Pitch : 0, air ? s.Roll : 0);
     }
 
     #endregion
@@ -175,7 +190,7 @@ public sealed class StiltCore
         s.Anim += dt;
         if (s.Anim > 3600) s.Anim -= 3600;
         bool onGround = s.State is StiltState.Idle or StiltState.Wade or StiltState.Hunt or StiltState.Land;
-        if (onGround && (Near(s.Pos, people, StiltPreset.FleeRadius) || Flat(s.Pos - focus).LengthSquared() > StiltPreset.KeepRadius * StiltPreset.KeepRadius))
+        if (onGround && (Scared(s, people) || Flat(s.Pos - focus).LengthSquared() > StiltPreset.KeepRadius * StiltPreset.KeepRadius))
         {
             StartTakeOff(s, people);
             return;
@@ -187,13 +202,18 @@ public sealed class StiltCore
                 if (s.Timer <= 0) TryArrive(s, focus, ground, people);
                 return;
             case StiltState.Arrive: ArriveStep(s, dt, ground); return;
-            case StiltState.Land: LandStep(s); return;
-            case StiltState.Idle: IdleStep(s, dt); return;
-            case StiltState.Wade: WadeStep(s, dt, ground); return;
-            case StiltState.Hunt: HuntStep(s); return;
-            case StiltState.TakeOff: TakeOffStep(s); return;
-            case StiltState.Leave: LeaveStep(s, dt, ground); return;
+            case StiltState.Land: LandStep(s); break;
+            case StiltState.Idle: IdleStep(s, dt); break;
+            case StiltState.Wade: WadeStep(s, dt, ground); break;
+            case StiltState.Hunt: HuntStep(s); break;
+            case StiltState.TakeOff: TakeOffStep(s, dt, ground); return;
+            case StiltState.Climb: ClimbStep(s, dt, ground); return;
+            case StiltState.Circle: CircleStep(s, dt, focus, ground, people); return;
+            case StiltState.Leave: LeaveStep(s, dt, focus, ground); return;
         }
+        // a step on the ground can carry it into someone's reach (a wade, the end of a landing): it goes at once, not a frame later
+        if (s.State is StiltState.Idle or StiltState.Wade or StiltState.Hunt or StiltState.Land && Scared(s, people))
+            StartTakeOff(s, people);
     }
 
     /// <summary>A shallow spot near the camera, clear of people; it sets off from ArriveFrom away, high over the water.</summary>
@@ -236,7 +256,7 @@ public sealed class StiltCore
         var flat = Flat(s.Spot - s.Pos);
         float left = flat.Length() - LandReach(s);
         float total = MathF.Max(1, Flat(s.Spot - s.From).Length() - LandReach(s));
-        if (left <= 0)
+        if (left <= 0.05f)          // within half a centimetre: a step of exactly what is left leaves a float's sliver, forever (0.15.0 fix)
         {
             s.From = s.Pos;
             s.State = StiltState.Land;
@@ -245,11 +265,13 @@ public sealed class StiltCore
             return;
         }
         var dir = flat / MathF.Max(flat.Length(), 1e-3f);
-        s.Yaw = MathF.Atan2(dir.X, dir.Z);
+        float was = s.Yaw;
+        s.Yaw += Math.Clamp(Wrap(MathF.Atan2(dir.X, dir.Z) - s.Yaw), -2.5f * dt, 2.5f * dt);
+        Attitude(s, dt, was, 0);
         float step = MathF.Min(StiltPreset.FlySpeed * s.Scale * dt, left);
         s.Pos += dir * step;
         float u = Math.Clamp(1 - (left - step) / total, 0, 1);
-        float high = WaterLevel + StiltPreset.Cruise;
+        float high = s.From.Y;                                                  // the cruise, or where it left its circle
         float meet = s.Ground + (Clips.LandLow - Clips.GlideLow) * s.Scale;     // the landing's first frame sits where the glide's would
         s.Pos.Y = high + (meet - high) * WingPreset.Smooth(u);
         ClearGround(s, ground);
@@ -368,37 +390,135 @@ public sealed class StiltCore
             float d = Flat(q - s.Pos).LengthSquared();
             if (d < best && d > 1e-4f) (best, s.WantYaw) = (d, MathF.Atan2(s.Pos.X - q.X, s.Pos.Z - q.Z));
         }
+        s.Away = new Vector3(MathF.Sin(s.WantYaw), 0, MathF.Cos(s.WantYaw));
         s.From = s.Pos;
         s.State = StiltState.TakeOff;
         s.Clock = 0;
         Count?.Invoke("stilt.takeoff");
     }
 
-    /// <summary>The take-off clip plays (its own rise); the bird gathers speed along its heading.</summary>
-    void TakeOffStep(Stilt s)
+    /// <summary>The take-off clip plays (its own rise); the bird turns away from the threat as it goes (it never takes off toward them) and
+    /// gathers speed along its heading.</summary>
+    void TakeOffStep(Stilt s, float dt, Func<float, float, float> ground)
     {
+        s.Yaw += Math.Clamp(Wrap(s.WantYaw - s.Yaw), -3 * dt, 3 * dt);
         float t = s.Clock, total = Clips.TakeoffSeconds;
         float v = StiltPreset.FlySpeed * 0.6f * s.Scale / MathF.Max(total, 1e-3f);    // accelerating to 60% of its flight speed
-        float d = 0.5f * v * MathF.Min(t, total) * MathF.Min(t, total);
-        s.Pos = new Vector3(s.From.X + MathF.Sin(s.Yaw) * d, s.From.Y, s.From.Z + MathF.Cos(s.Yaw) * d);
+        float step = v * MathF.Min(t, total) * dt;
+        s.Pos += new Vector3(MathF.Sin(s.Yaw) * step, 0, MathF.Cos(s.Yaw) * step);
         if (t < total) return;
         s.Pos.Y = s.From.Y + (Clips.TakeoffEndLow - Clips.FlapLow) * s.Scale;     // the flap's frame sits where the take-off ended
-        s.State = StiltState.Leave;
+        s.Forward = new Vector3(MathF.Sin(s.Yaw), 0, MathF.Cos(s.Yaw));
+        s.Speed = StiltPreset.FlySpeed * 0.6f * s.Scale;
+        s.Top = Range(StiltPreset.ClimbTopMin, StiltPreset.ClimbTopMax);
+        ClearGround(s, ground);     // a hill where the take-off ended
+        s.State = StiltState.Climb;
         s.Clock = 0;
+        Count?.Invoke("stilt.climb");
     }
 
-    /// <summary>Flapping away, climbing, turning to its heading; out of sight it is away for a while.</summary>
-    void LeaveStep(Stilt s, float dt, Func<float, float, float> ground)
+    /// <summary>A steep climb away from the threat (the carrion birds' flee): its heading turned toward away + up, faster and faster, until it
+    /// is Top over the ground (or after ClimbLongest s); then it circles.</summary>
+    void ClimbStep(Stilt s, float dt, Func<float, float, float> ground)
     {
-        s.Yaw += Math.Clamp(Wrap(s.WantYaw - s.Yaw), -StiltPreset.AirTurn * dt, StiltPreset.AirTurn * dt);
-        float speed = StiltPreset.FlySpeed * s.Scale * MathF.Min(1, 0.6f + s.Clock / 2);
-        s.Pos += new Vector3(MathF.Sin(s.Yaw) * speed * dt, StiltPreset.Climb * dt, MathF.Cos(s.Yaw) * speed * dt);
-        ClearGround(s, ground);
-        if (s.Clock < StiltPreset.LeaveSeconds) return;
+        float top = StiltPreset.FlySpeed * StiltPreset.ClimbSpeed * s.Scale;
+        s.Speed = MathF.Min(top, s.Speed + top / 1.2f * dt);
+        Fly(s, dt, s.Away + Vector3.UnitY * StiltPreset.ClimbUp, StiltPreset.ClimbTurn, ground);
+        if (Height(s, ground) < s.Top && s.Clock < StiltPreset.ClimbLongest) return;
+        // the circle lies beyond the threat: its centre a radius further along the way it fled
+        s.Radius = Range(StiltPreset.CircleRadiusMin, StiltPreset.CircleRadiusMax) * s.Scale;
+        s.Centre = new Vector3(s.Pos.X + s.Away.X * s.Radius, 0, s.Pos.Z + s.Away.Z * s.Radius);
+        s.Timer = Range(StiltPreset.CircleMin, StiltPreset.CircleMax);
+        s.State = StiltState.Circle;
+        s.Clock = 0;
+        Count?.Invoke("stilt.circle");
+    }
+
+    /// <summary>Circles high (the carrion birds' gather): steered onto the circle at its height over the centre's ground; when its time is up
+    /// it lands again somewhere clear (LandAgain of the time) or leaves.</summary>
+    void CircleStep(Stilt s, float dt, Vector3 focus, Func<float, float, float> ground, IReadOnlyList<Vector3> people)
+    {
+        var rel = Flat(s.Pos - s.Centre);
+        float theta = MathF.Atan2(rel.Z, rel.X) + 0.35f;
+        var aim = s.Centre + new Vector3(MathF.Cos(theta), 0, MathF.Sin(theta)) * s.Radius;
+        float g = Safe(ground, s.Centre.X, s.Centre.Z);
+        aim.Y = MathF.Max(float.IsFinite(g) ? g : WaterLevel, WaterLevel) + s.Top;
+        s.Speed += (StiltPreset.FlySpeed * s.Scale - s.Speed) * MathF.Min(1, dt);
+        Fly(s, dt, aim - s.Pos, StiltPreset.CircleTurn, ground);
+        s.Timer -= dt;
+        if (s.Timer > 0) return;
+        if (_random.NextDouble() < StiltPreset.LandAgain && TryLandAgain(s, focus, ground, people)) return;
+        s.State = StiltState.Leave;
+        s.Clock = 0;
+        Count?.Invoke("stilt.leave");
+    }
+
+    /// <summary>New shallows near the camera, clear of people and at least LandAgainFrom from where it is: it glides there (Arrive) from its
+    /// circle's height.</summary>
+    bool TryLandAgain(Stilt s, Vector3 focus, Func<float, float, float> ground, IReadOnlyList<Vector3> people)
+    {
+        for (int tries = 0; tries < 24; tries++)
+        {
+            float a = Range(0, MathF.Tau), d = MathF.Sqrt(Range(0, 1)) * StiltPreset.SearchRadius;
+            var p = new Vector3(focus.X + MathF.Cos(a) * d, 0, focus.Z + MathF.Sin(a) * d);
+            float g = Safe(ground, p.X, p.Z);
+            if (!Shallow(g) || Flat(p - s.Pos).Length() < StiltPreset.LandAgainFrom) continue;
+            p.Y = g;
+            if (Near(p, people, StiltPreset.SpawnClear)) continue;
+            s.Spot = p;
+            s.Ground = g;
+            s.From = s.Pos;
+            s.State = StiltState.Arrive;
+            s.Clock = StiltPreset.FlapFirst;            // it glides in (it is already up to speed)
+            s.HuntsLeft = _random.Next(StiltPreset.HuntsMin, StiltPreset.HuntsMax + 1);
+            Count?.Invoke("stilt.land_again");
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Flies off along its heading, climbing gently; gone once LeaveFar from the focus (or after LeaveLongest s).</summary>
+    void LeaveStep(Stilt s, float dt, Vector3 focus, Func<float, float, float> ground)
+    {
+        var out_ = Flat(s.Pos - focus);
+        if (out_.LengthSquared() < 1) out_ = Flat(s.Forward);
+        s.Speed += (StiltPreset.FlySpeed * 1.2f * s.Scale - s.Speed) * MathF.Min(1, dt);
+        Fly(s, dt, WildCore.Unit(out_, Vector3.UnitZ) + Vector3.UnitY * StiltPreset.LeaveUp, StiltPreset.AirTurn, ground);
+        if (Flat(s.Pos - focus).Length() < StiltPreset.LeaveFar && s.Clock < StiltPreset.LeaveLongest) return;
         s.State = StiltState.Away;
         s.Timer = Range(StiltPreset.ReturnMin, StiltPreset.ReturnMax);
         s.Clock = 0;
         Count?.Invoke("stilt.away");
+    }
+
+    /// <summary>One step of free flight: the heading turned toward <paramref name="want"/> (at most <paramref name="turn"/> rad/s, WildCore.Turn),
+    /// moved along it at its speed, kept clear of the ground; the drawn yaw, bank and pitch follow.</summary>
+    void Fly(Stilt s, float dt, Vector3 want, float turn, Func<float, float, float> ground)
+    {
+        s.Forward = WildCore.Turn(s.Forward, want, turn * dt);
+        s.Pos += s.Forward * (s.Speed * dt);
+        ClearGround(s, ground);
+        float was = s.Yaw;
+        if (new Vector2(s.Forward.X, s.Forward.Z).LengthSquared() > 1e-6f) s.Yaw = MathF.Atan2(s.Forward.X, s.Forward.Z);
+        Attitude(s, dt, was, MathF.Asin(Math.Clamp(s.Forward.Y, -1, 1)));
+    }
+
+    /// <summary>The drawn bank (into the turn: its yaw rate times BankGain, at most BankMax, eased) and pitch (nose up by PitchGain of the climb angle).</summary>
+    static void Attitude(Stilt s, float dt, float wasYaw, float climb)
+    {
+        if (dt <= 0) return;
+        float rate = Wrap(s.Yaw - wasYaw) / dt;
+        float want = Math.Clamp(-StiltPreset.BankGain * rate, -StiltPreset.BankMax, StiltPreset.BankMax);
+        float k = MathF.Min(1, StiltPreset.BankEase * dt);
+        s.Roll += (want - s.Roll) * k;
+        s.Pitch += (-StiltPreset.PitchGain * climb - s.Pitch) * k;
+    }
+
+    /// <summary>Its body's height over the ground (or the water) under it.</summary>
+    float Height(Stilt s, Func<float, float, float> ground)
+    {
+        float g = Safe(ground, s.Pos.X, s.Pos.Z);
+        return s.Pos.Y + AirLow * s.Scale - MathF.Max(float.IsFinite(g) ? g : WaterLevel, WaterLevel);
     }
 
     #endregion
@@ -407,6 +527,9 @@ public sealed class StiltCore
 
     /// <summary>Ground under the water line by StandMin..StandMax (finite).</summary>
     public bool Shallow(float g) => float.IsFinite(g) && g <= WaterLevel - StiltPreset.StandMin && g >= WaterLevel - StiltPreset.StandMax;
+
+    /// <summary>Someone within FleeRadius (flat) of it: it takes off.</summary>
+    static bool Scared(Stilt s, IReadOnlyList<Vector3> people) => Near(s.Pos, people, StiltPreset.FleeRadius);
 
     static bool Near(Vector3 p, IReadOnlyList<Vector3> people, float radius)
     {

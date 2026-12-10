@@ -257,11 +257,25 @@
                 return [(chain[j], 1), (chain[j + 1], f)];
 >>>
 
+@@ WL-frogillo-dive | PZAMeitouWildlife\mod\src\FrogCore.cs | frogs | a diving frog is drawn with the leap's last frame, not swimming (0.13.0)
+<<<
+            FrogState.Dive => (ClipSwim, Math.Clamp(swim, 0, 0.999f)),
+===
+            FrogState.Dive => (ClipLeap, 0.999f),
+>>>
+
+@@ WL-frogillo-name | PZAMeitouWildlife\mod\src\FrogMesh.cs | frox | a Frogillo frame name past its clip's last frame (0.13.0)
+<<<
+        int frame = float.IsFinite(u) ? Math.Clamp((int)(u * n), 0, n - 1) : 0;
+===
+        int frame = float.IsFinite(u) ? Math.Max((int)(u * n), 0) : 0;
+>>>
+
 @@ WL-stilt-flee | PZAMeitouWildlife\mod\src\StiltCore.cs | stilts | a stilt on the ground ignores people (it never takes off when someone walks up)
 <<<
-        if (onGround && (Near(s.Pos, people, StiltPreset.FleeRadius) || Flat(s.Pos - focus).LengthSquared() > StiltPreset.KeepRadius * StiltPreset.KeepRadius))
+    static bool Scared(Stilt s, IReadOnlyList<Vector3> people) => Near(s.Pos, people, StiltPreset.FleeRadius);
 ===
-        if (onGround && Flat(s.Pos - focus).LengthSquared() > StiltPreset.KeepRadius * StiltPreset.KeepRadius)
+    static bool Scared(Stilt s, IReadOnlyList<Vector3> people) => false;
 >>>
 
 @@ WL-stilt-deep | PZAMeitouWildlife\mod\src\StiltCore.cs | stilts | a stilt lands and wades in water of any depth (the shallows' lower bound left out)
@@ -302,3 +316,67 @@
 ===
         if (Shallow(g)) s.Pos = new Vector3(next.X, s.Pos.Y, next.Z);
 >>>
+
+@@ WL-sound-cap | PZAMeitouWildlife\mod\src\SwampSounds.cs | sounds | a crowd of splashes starts a sound each (no cap on one frame's sounds)
+<<<
+            if (plan.Count >= PerFrame) break;
+===
+            if (plan.Count >= PerFrame * 100) break;
+>>>
+
+@@ WL-sound-file | PZAMeitouWildlife\mod\src\SwampSounds.cs | sounds | the stilt's strike plays the frog's plop
+<<<
+    public static string File(Kind kind) => kind == Kind.Stilt ? Splash : Plop;
+===
+    public static string File(Kind kind) => Plop;
+>>>
+
+@@ WL-sound-nan | PZAMeitouWildlife\mod\src\SwampSounds.cs | sounds | a splash at a place that is not finite still posts a sound
+<<<
+            if (!WildCore.Finite(p)) continue;
+===
+            if (float.IsNaN(p.Y)) continue;
+>>>
+
+@@ WL-stilt-noclimb | PZAMeitouWildlife\mod\src\StiltCore.cs | stilts | after a take-off the stilt never climbs (it flies off level, low over the water)
+<<<
+        Fly(s, dt, s.Away + Vector3.UnitY * StiltPreset.ClimbUp, StiltPreset.ClimbTurn, ground);
+===
+        Fly(s, dt, s.Away, StiltPreset.ClimbTurn, ground);
+>>>
+
+@@ WL-stilt-arrive | PZAMeitouWildlife\mod\src\StiltCore.cs | stilts | the approach never starts its landing (a step of what is left leaves a sliver)
+<<<
+        if (left <= 0.05f)
+===
+        if (left <= 0)
+>>>
+
+@@ WL-shot-gravity | PZAMeitouWildlife\mod\src\WildCore.cs | shots | a shot bird never falls (no gravity: it hangs in the air)
+<<<
+        b.Vel.Y -= ShotPreset.Gravity * dt;
+===
+        b.Vel.Y -= 0 * dt;
+>>>
+
+@@ WL-shot-lie | PZAMeitouWildlife\mod\src\WildCore.cs | shots | a shot bird lies on the ground for ever (never handed back to the game)
+<<<
+        if (b.Down) return b.Clock < b.Length;
+===
+        if (b.Down) return true;
+>>>
+
+@@ WL-shot-popup | PZAMeitouWildlife\mod\src\WildCore.cs | shots | a bird shot in a steep climb flies on up (its upward speed not capped)
+<<<
+        b.Vel.Y = MathF.Min(b.Vel.Y, 2 * ShotPreset.KickUp);
+===
+        b.Vel.Y = MathF.Min(b.Vel.Y, 1e6f);
+>>>
+
+@@ WL-api-cap | PZAMeitouWildlife\mod\src\WildlifeApi.cs | shots | WildlifeApi takes any number of hits a step
+<<<
+            if (s_hits.Count >= MaxHits)
+===
+            if (s_hits.Count >= MaxHits * 100)
+>>>
+

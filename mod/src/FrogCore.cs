@@ -21,7 +21,7 @@ public static class FrogPreset
     public const float LeapSeconds = 0.5f, LeapApex = 6, StartleMax = 0.15f, DiveSeconds = 0.25f, DiveDepth = 4;
     /// <summary>Seconds before a frog that dived sits out again somewhere else.</summary>
     public const float ReturnMin = 15, ReturnMax = 35;
-    /// <summary>The model's scale (the model is 2.2 units long at scale 1: a big swamp frog of about 25 cm at 1.1).</summary>
+    /// <summary>The model's scale (the Frogillo sits 3 units tall and is 2.8 long at scale 1: about 33 cm sitting at 1.1, the brief's 0.35 m).</summary>
     public const float ScaleMin = 0.9f, ScaleMax = 1.3f;
     /// <summary>Idle: a small turn or hop every few seconds (s, rad, units).</summary>
     public const float IdleMin = 2, IdleMax = 7, TurnMax = 1.2f, HopLength = 3, HopSeconds = 0.3f, HopApex = 1.5f;
@@ -35,22 +35,28 @@ public static class FrogPreset
     public static int Pose(float stretch) =>
         float.IsFinite(stretch) ? Math.Clamp((int)MathF.Round(Math.Clamp(stretch, 0, 1) * (Poses - 1)), 0, Poses - 1) : 0;
 
-    /// <summary>The Gorillo's idle cycle (s) the sitting frog breathes to.</summary>
-    public const float IdleCycle = 1.33f;
+    /// <summary>The sitting frog's idle loop and the swim's stroke (s): the Frogillo bake's idle and swim clips (0.13.0).</summary>
+    public const float IdleCycle = 2.4f, SwimCycle = 1.1f;
 
-    /// <summary>The Gorillo animation and how far through one cycle: sitting (and the startle) idles on its own clock; a hop is one walk
-    /// cycle and a leap one run cycle over their length; a dive holds the run's last frame. U is always in 0..1.</summary>
+    /// <summary>The frog's clips: the Frogillo bake's order (0.13.0; FrogMesh draws the Gorillo's idle, walk and run for 0..2 when the
+    /// bake is missing, and the run's last frame for the swim).</summary>
+    public const int ClipIdle = 0, ClipHop = 1, ClipLeap = 2, ClipSwim = 3;
+
+    /// <summary>The clip and how far through it: sitting (and the startle) idles on its own clock; a hop and a leap play once over their
+    /// length; the dive swims, its stroke looping on the dive's clock. U is always in 0..1.</summary>
     public static (int Clip, float U) Animation(FrogState state, float clock, float length, float anim)
     {
         float u = length > 0 && float.IsFinite(clock) ? Math.Clamp(clock / length, 0, 1) : 0;
         float idle = float.IsFinite(anim) ? anim / IdleCycle : 0;
         idle -= MathF.Floor(idle);
+        float swim = float.IsFinite(clock) ? Math.Max(clock, 0) / SwimCycle : 0;
+        swim -= MathF.Floor(swim);
         return state switch
         {
-            FrogState.Hop => (1, Math.Min(u, 0.999f)),
-            FrogState.Leap => clock < 0 ? (0, Math.Clamp(idle, 0, 0.999f)) : (2, Math.Min(u, 0.999f)),
-            FrogState.Dive => (2, 0.999f),
-            _ => (0, Math.Clamp(idle, 0, 0.999f)),
+            FrogState.Hop => (ClipHop, Math.Min(u, 0.999f)),
+            FrogState.Leap => clock < 0 ? (ClipIdle, Math.Clamp(idle, 0, 0.999f)) : (ClipLeap, Math.Min(u, 0.999f)),
+            FrogState.Dive => (ClipSwim, Math.Clamp(swim, 0, 0.999f)),
+            _ => (ClipIdle, Math.Clamp(idle, 0, 0.999f)),
         };
     }
 
@@ -72,7 +78,7 @@ public static class FrogPreset
 public enum FrogState { Sit = 1, Hop = 2, Leap = 3, Dive = 4, Away = 5 }
 
 /// <summary>One frog for the renderer: where it is, which way it faces, its pitch (a leap tips it), its scale.</summary>
-/// <summary>Pose: the code-made frog's stretch step; Clip / U: the Gorillo's animation (0 idle, 1 walk, 2 run) and how far through one cycle (0..1).</summary>
+/// <summary>Pose: the code-made frog's stretch step; Clip / U: the clip (FrogPreset.ClipIdle..ClipSwim) and how far through it (0..1).</summary>
 public readonly record struct FrogDraw(long Id, Vector3 Position, float Yaw, float Pitch, float Scale, int Pose = 0, int Clip = 0, float U = 0);
 
 public sealed class FrogCore

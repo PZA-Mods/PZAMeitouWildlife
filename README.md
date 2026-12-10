@@ -1,8 +1,9 @@
 # PZA's Wildlife for Meitou
 
-> **Version 0.12.0** (2026-11-27) · beta · code mod for [Meitou](https://github.com/VlcekM/MeitouClient) `>=0.20.1`
-> (checked on 0.20.1, 0.24.0 and 0.24.1-nightly.20261127) · author: PZA · GPLv3
-> Source: [Meitou-Modding-Ecosystem/PZAMeitouWildlife](https://github.com/Meitou-Modding-Ecosystem/PZAMeitouWildlife)
+> **Version 0.16.0** (2026-12-05) · beta · code mod for [Meitou](https://github.com/VlcekM/MeitouClient) `>=0.20.1`
+> (checked up to 0.26.3) · author: PZA · GPLv3
+> New since 0.12.0: the Frogillo (PZA's own Swamp frog), water sounds, the Mire Stilt's flight; with PZA's Air Combat, flak and missiles
+> knock birds out of the air (other mods can do the same through `WildlifeApi`).
 
 **Kenshi's world, a little more alive.** Birds come down to the dead. The Swamp gets fireflies, louder nights, frogs on the banks and
 froxlotls that dash into the water and swim away when you come near, and tall Mire Stilts wade its shallows and hunt them. Everything here is drawn only: nothing touches the simulation, the AI or your

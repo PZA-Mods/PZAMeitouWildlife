@@ -41,6 +41,11 @@ New-Item -ItemType Directory -Force (Join-Path $stage "assets\froxlotl\textures"
 Copy-Item (Join-Path $here "assets\froxlotl\froxlotl.pzaf") (Join-Path $stage "assets\froxlotl") -Force
 Copy-Item (Join-Path $here "assets\froxlotl\CREDITS.md") (Join-Path $stage "assets\froxlotl") -Force
 Copy-Item (Join-Path $here "assets\froxlotl\textures\*.png") (Join-Path $stage "assets\froxlotl\textures") -Force
+# the Frogillo (0.13.0): PZA's model on Mesh2Motion's fox rig (CC0), baked by tools\frog\bake_frogillo.py, its Mire colours and credit
+New-Item -ItemType Directory -Force (Join-Path $stage "assets\frog\textures") | Out-Null
+Copy-Item (Join-Path $here "assets\frog\frogillo.pzaf") (Join-Path $stage "assets\frog") -Force
+Copy-Item (Join-Path $here "assets\frog\CREDITS.md") (Join-Path $stage "assets\frog") -Force
+Copy-Item (Join-Path $here "assets\frog\textures\mire.png") (Join-Path $stage "assets\frog\textures") -Force
 # the birds' rig: Mesh2Motion's bird skeleton and clips (CC0), baked by tools\birds\bake_bird_rig.py (no game data)
 New-Item -ItemType Directory -Force (Join-Path $stage "assets\birdrig") | Out-Null
 Copy-Item (Join-Path $here "assets\birdrig\*") (Join-Path $stage "assets\birdrig") -Force
@@ -49,6 +54,10 @@ New-Item -ItemType Directory -Force (Join-Path $stage "assets\stilt\textures") |
 Copy-Item (Join-Path $here "assets\stilt\*.pzaf") (Join-Path $stage "assets\stilt") -Force
 Copy-Item (Join-Path $here "assets\stilt\CREDITS.md") (Join-Path $stage "assets\stilt") -Force
 Copy-Item (Join-Path $here "assets\stilt\textures\*.png") (Join-Path $stage "assets\stilt\textures") -Force
+# the water sounds (Pixabay Content License, trimmed and levelled), with their credit
+New-Item -ItemType Directory -Force (Join-Path $stage "assets\sounds") | Out-Null
+Copy-Item (Join-Path $here "assets\sounds\*.wav") (Join-Path $stage "assets\sounds") -Force
+Copy-Item (Join-Path $here "assets\sounds\CREDITS.md") (Join-Path $stage "assets\sounds") -Force
 
 # the data mod Meitou lists the folder by: an FCS mod file with no records, author PZA (same layout as PZA's other Meitou mods)
 function Write-FcsString([System.IO.BinaryWriter]$w, [string]$s) {

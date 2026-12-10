@@ -10,7 +10,9 @@
 //                 and take-off change the fold by at most 500 levels a second (plus one step), frog poses in range and finite shapes, pose names round-trip.
 //   frox          0.8.0 FroxCore over random shores, hours, people and steps: finite, never more than the night count, colours from the pool, a
 //                 run never faster than its run's ground speed, frames in range, splashes capped; FroxAsset.Read on cut and flipped bakes only
-//                 refuses (InvalidDataException) and never returns an index past its vertices; frog animation names stay in range.
+//                 refuses (InvalidDataException) and never returns an index past its vertices; frog animation names stay in range;
+//                 0.13.0: the same for the Frogillo's bake (magic PZAFROG1) and its frame names (never a Gorillo frame's).
+//   frogs         FrogCore over random shores, hours, people and steps (finite, capped, scared frogs leap); 0.13.0: every frog drawn with one of the Frogillo's clips, U in 0..1, a diving frog drawn swimming.
 //   stilts        0.12.0 StiltCore over lagoons and random land, hours, people and steps: finite, never more than wanted at dusk, standing
 //                 only on the shallows' floor, never grounded with someone in the flee radius, a flying body never under the clearance, a wade
 //                 never faster than its feet, frames in range, names round-trip, prey asked only within beak reach, splashes capped; a
@@ -35,15 +37,17 @@ static class Program
         new("driver.near", 5000, Near),
         new("fold", 20000, FoldTarget),
         new("wings", 20000, WingsTarget),
+        new("sounds", 20000, SoundTarget),
+        new("shots", 2000, ShotTarget, fz => fz.Expect(fz.Counted("rule.shot.hit") > 0 && fz.Counted("rule.shot.down") > 0 && fz.Counted("rule.shot.gone") > 0, "shot birds never hit, came down or went back")),
         new("frox", 2000, FroxTarget, fz => fz.Expect(fz.Counted("rule.frox.flee") > 0 && fz.Counted("rule.frox.rest") > 0 && fz.Counted("rule.frox.splash") > 0 && fz.Counted("rule.frox.swim_away") > 0, "froxlotls never rested, fled, splashed or swam away")),
         new("firefly.blink", 20000, BlinkTarget),
         new("night.sounds", 20000, NightTarget),
         new("stilts", 600, StiltTarget, fz =>
         {
-            foreach (var rule in new[] { "arrive", "land", "wade", "hunt", "strike", "catch", "takeoff", "away", "cleared" })
+            foreach (var rule in new[] { "arrive", "land", "wade", "hunt", "strike", "catch", "takeoff", "climb", "circle", "leave", "land_again", "away", "cleared" })
                 fz.Expect(fz.Counted("rule.stilt." + rule) > 0, $"stilt rule '{rule}' never fired in {fz.Case + 1} cases");
         }),
-        new("frogs", 3000, FrogTarget, fz => fz.Expect(fz.Counted("rule.frogs.leap") > 0 && fz.Counted("rule.frogs.sit") > 0, "frogs never sat or leapt")),
+        new("frogs", 3000, FrogTarget, fz => fz.Expect(fz.Counted("rule.frogs.leap") > 0 && fz.Counted("rule.frogs.sit") > 0 && fz.Counted("rule.frogs.drawn_swimming") > 0, "frogs never sat, leapt or were drawn diving")),
         new("fireflies", 5000, FireflyTarget, fz =>
         {
             fz.Expect(fz.Counted("rule.fireflies.step") > 0, "rule 'fireflies.step' never fired");
@@ -147,6 +151,17 @@ static class Program
                 if (frogs.FirstOrDefault(f => f.Id == id) is { } f)
                     fz.Expect(f.State is FrogState.Leap or FrogState.Dive or FrogState.Away, $"a frog with someone within {FrogPreset.FleeRadius} is {f.State}");
             if (drainOften && fz.Chance(0.05)) fz.Expect(core.TakeSplashes().Count <= FrogPreset.SplashQueue, "splash queue over its cap");
+            // 0.13.0: every frog drawn with one of the Frogillo's clips, U in 0..1; a diving frog swims
+            var states = frogs.ToDictionary(f => f.Id, f => f.State);
+            foreach (var d in core.Snapshot())
+            {
+                fz.Expect(d.Clip is >= FrogPreset.ClipIdle and <= FrogPreset.ClipSwim && d.U >= 0 && d.U < 1, $"a frog drawn with clip {d.Clip} at {d.U}");
+                if (states.TryGetValue(d.Id, out var st) && st == FrogState.Dive)
+                {
+                    fz.Count("rule.frogs.drawn_swimming");
+                    fz.Expect(d.Clip == FrogPreset.ClipSwim, $"a diving frog drawn with clip {d.Clip}, not the swim");
+                }
+            }
         }
         fz.Expect(core.TakeSplashes().Count <= FrogPreset.SplashQueue, "splash queue over its cap");
     }
@@ -217,6 +232,41 @@ static class Program
                 if (File.Exists(p)) return s_bake = File.ReadAllBytes(p);
             }
         throw new FileNotFoundException("froxlotl.pzaf not found above " + AppContext.BaseDirectory + " or " + source);
+    }
+
+    static byte[]? s_frogBake;
+
+    /// <summary>The shipped Frogillo bake (read once from the repo), for the reader's target.</summary>
+    static byte[] FrogBake([System.Runtime.CompilerServices.CallerFilePath] string source = "")
+    {
+        if (s_frogBake is not null) return s_frogBake;
+        foreach (string start in new[] { AppContext.BaseDirectory, Path.GetDirectoryName(source) ?? "", Environment.CurrentDirectory })
+            for (var d = string.IsNullOrEmpty(start) ? null : new DirectoryInfo(start); d is not null; d = d.Parent)
+            {
+                string p = Path.Combine(d.FullName, "mod", "assets", "frog", "frogillo.pzaf");
+                if (File.Exists(p)) return s_frogBake = File.ReadAllBytes(p);
+            }
+        throw new FileNotFoundException("frogillo.pzaf not found above " + AppContext.BaseDirectory + " or " + source);
+    }
+
+    /// <summary>A bake cut short, or decompressed, flipped in a few bytes (often its header) and packed again under <paramref name="magic"/>.</summary>
+    static byte[] Flip(PzaFuzz fz, byte[] bake, string magic)
+    {
+        if (fz.Chance(0.5)) return bake[..fz.Int(0, bake.Length)];
+        using var inflate = new System.IO.Compression.DeflateStream(new MemoryStream(bake, 8, bake.Length - 8), System.IO.Compression.CompressionMode.Decompress);
+        using var plain = new MemoryStream();
+        inflate.CopyTo(plain);
+        var body = plain.ToArray();
+        for (int n = fz.Int(1, 6); n > 0; n--)
+        {
+            int at = fz.Chance(0.5) ? fz.Int(0, Math.Min(64, body.Length)) : fz.Int(0, body.Length);
+            body[at] = (byte)fz.Int(0, 256);
+        }
+        if (fz.Chance(0.2)) body = body[..fz.Int(0, body.Length)];
+        using var packed = new MemoryStream();
+        packed.Write(System.Text.Encoding.ASCII.GetBytes(magic));
+        using (var deflate = new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) deflate.Write(body);
+        return packed.ToArray();
     }
 
     /// <summary>0.8.0 froxlotls (see the header).</summary>
@@ -341,6 +391,22 @@ static class Program
         // frog animation names
         string name = FrogMesh.AnimName(fz.Int(-5, 10), fz.Chance(0.2) ? fz.Float() : (float)fz.Range(-2, 3));
         fz.Expect(FrogMesh.ParseAnim(name, out int c2, out int f2) && f2 < GorilloBake.Clips[c2].Frames, $"frog animation name {name} out of range");
+
+        // 0.13.0: the Frogillo's bake through the same reader under its own magic, and its frame names
+        var frog = FrogBake();
+        var badFrog = Flip(fz, frog, FrogMesh.BakeMagic);
+        try
+        {
+            var a = FroxAsset.Read(badFrog, FrogMesh.BakeMagic);
+            fz.Expect(a.Indices.All(i => i < a.Vertices) && a.Frames.All(c => c.Length > 0 && c.All(f => f.P.Length == a.Vertices)),
+                "a flipped Frogillo bake read back with an index past its vertices or a bad frame");
+        }
+        catch (InvalidDataException) { }
+        catch (Exception e) { fz.Expect(false, $"FroxAsset.Read (Frogillo) threw {e.GetType().Name}: {e.Message}"); }
+        int[] counts = [.. Enumerable.Range(0, 4).Select(_ => fz.Int(1, 40))];
+        string bn = FrogMesh.BakeName(fz.Int(-5, 10), fz.Chance(0.2) ? fz.Float() : (float)fz.Range(-2, 3), counts);
+        fz.Expect(FrogMesh.ParseBake(bn, counts, out int c3, out int f3) && f3 < counts[c3], $"Frogillo frame name {bn} out of range");
+        fz.Expect(!FrogMesh.ParseBake(name, counts, out _, out _), $"a Gorillo frame name {name} taken for a Frogillo one");
     }
 
     /// <summary>0.12.0 Mire Stilts (see the header).</summary>
@@ -385,8 +451,13 @@ static class Program
                     foreach (var q in people.Where(WildCore.Finite))
                         fz.Expect(new Vector2(q.X - s.Pos.X, q.Z - s.Pos.Z).Length() >= StiltPreset.FleeRadius, $"a stilt stays {s.State} with someone {new Vector2(q.X - s.Pos.X, q.Z - s.Pos.Z).Length()} units off");
                 }
-                if (s.State is StiltState.Arrive or StiltState.Leave && float.IsFinite(g))
+                if (s.State is StiltState.Arrive or StiltState.Leave or StiltState.Climb or StiltState.Circle && float.IsFinite(g))
                     fz.Expect(s.Pos.Y + core.AirLow * s.Scale >= g + StiltPreset.AirClear - 1e-2f, $"a flying stilt's body {s.Pos.Y + core.AirLow * s.Scale} under the clearance over ground {g}");
+                // 0.15.0: an approach always ends in a landing (never stuck short of it)
+                if (s.State == StiltState.Arrive) fz.Expect(s.Clock < 60, $"a stilt still arriving after {s.Clock} s");
+                // 0.15.0: once the climb is under way it gains height every step (the carrion birds' flee, up and away)
+                if (s.State == StiltState.Climb && s.Clock > 0.5f && used > 0 && last.TryGetValue(s.Id, out var before) && before.State == StiltState.Climb)
+                    fz.Expect(s.Pos.Y > before.Pos.Y, $"a climbing stilt did not rise ({before.Pos.Y} to {s.Pos.Y} in {used} s)");
                 if (s.State == StiltState.Wade && last.TryGetValue(s.Id, out var was) && was.State == StiltState.Wade)
                 {
                     float moved = new Vector2(s.Pos.X - was.Pos.X, s.Pos.Z - was.Pos.Z).Length();
@@ -688,6 +759,92 @@ static class Program
         float g = ground(b.Position.X, b.Position.Z);
         fz.Expect(b.Position.Y >= g - Math.Max(1e-3f, MathF.Abs(g) * 1e-6f), $"bird {b.Position.Y - g:0.###} units below the ground in {b.Phase}");
         if (!kept) fz.Expect(b.Forward.Y >= -0.21f, $"let go heading down steeply ({b.Forward})");
+    }
+
+    /// <summary>0.14.0 water sounds: SoundPlan over any splashes (none, many, nasty places): at most PerFrame, finite places, one of the two
+    /// files (the splash only for the stilt), a volume Meitou takes (0 to 4) and within the spread of its kind's base.</summary>
+    static void SoundTarget(PzaFuzz fz)
+    {
+        var splashes = new List<Vector3>();
+        for (int n = fz.Int(0, 12); n > 0; n--)
+            splashes.Add(fz.Chance(0.2) ? new Vector3(fz.Float(), fz.Float(), fz.Float()) : new Vector3((float)fz.Range(-1e5, 1e5), (float)fz.Range(-100, 300), (float)fz.Range(-1e5, 1e5)));
+        var kind = (SoundPlan.Kind)fz.Int(0, 3);
+        var plan = SoundPlan.Plan(splashes, kind);
+        fz.Expect(plan.Count <= SoundPlan.PerFrame && plan.Count <= splashes.Count(WildCore.Finite), $"{plan.Count} sounds for {splashes.Count} splashes");
+        float b = kind == SoundPlan.Kind.Stilt ? SoundPlan.SplashVolume : SoundPlan.PlopVolume;
+        foreach (var (file, at, volume) in plan)
+        {
+            fz.Expect(WildCore.Finite(at), $"a sound at {at}");
+            fz.Expect(file == (kind == SoundPlan.Kind.Stilt ? SoundPlan.Splash : SoundPlan.Plop), $"{kind} plays {file}");
+            fz.Expect(volume >= 0 && volume <= 4 && volume >= b * (1 - SoundPlan.Spread) - 1e-4f && volume <= b * (1 + SoundPlan.Spread) + 1e-4f, $"{kind} at volume {volume}");
+        }
+        if (fz.Chance(0.5)) fz.Count("rule.sound.planned");
+    }
+
+    /// <summary>0.16.0 shot birds: WildCore.Shoot and the Shot phase over random land and water, places, headings, speeds and steps: finite,
+    /// never under the surface, never popping up more than the kick allows, down within the time its height needs, lying no longer than LieMax,
+    /// never more than MaxShot; WildlifeApi's queue: at most MaxHits waiting, an estimate never more than the birds published.</summary>
+    static void ShotTarget(PzaFuzz fz)
+    {
+        var ground = Terrain(fz);
+        float water = fz.Chance(0.5) ? (float)fz.Range(-6000, 6000) : float.NegativeInfinity;
+        var core = new WildCore((int)fz.Below(1 << 30)) { Ground = ground, WaterLevel = water, Count = r => fz.Count("rule." + r) };
+        float Surface(float x, float z) { float g = SafeGround(ground, x, z); return float.IsFinite(water) && (!float.IsFinite(g) || g < water) ? water : g; }
+        var birds = new List<(object Handle, WildBird Bird, float StartY, float Lowest)>();
+        var origin = new Vector3((float)fz.Range(-5e4, 5e4), 0, (float)fz.Range(-5e4, 5e4));
+        for (int n = fz.Int(1, 50); n > 0; n--)
+        {
+            var at = fz.Chance(0.05) ? new Vector3(fz.Float(), fz.Float(), fz.Float()) : origin + new Vector3((float)fz.Range(-500, 500), 0, (float)fz.Range(-500, 500));
+            if (WildCore.Finite(at)) at.Y = Surface(at.X, at.Z) + (float)fz.Range(0, 3000);
+            var fwd = fz.Chance(0.1) ? new Vector3(fz.Float(), fz.Float(), fz.Float()) : new Vector3((float)fz.Range(-1, 1), (float)fz.Range(-1, 1), (float)fz.Range(-1, 1));
+            var h = new object();
+            var b = core.Shoot(h, at, fwd, fz.Chance(0.1) ? fz.Float() : (float)fz.Range(0, 800), (float)fz.Range(0.5, 2));
+            if (b is null) continue;
+            fz.Expect(WildCore.Finite(at) && WildCore.Finite(fwd), $"a bird shot at {at} heading {fwd}");
+            float s0 = Surface(b.Position.X, b.Position.Z);
+            birds.Add((h, b, b.Position.Y, float.IsFinite(s0) ? s0 : float.NaN));
+        }
+        fz.Expect(core.ShotCount <= ShotPreset.MaxShot, $"{core.ShotCount} shot at once");
+        float popUp = (2 * ShotPreset.KickUp) * (2 * ShotPreset.KickUp) / (2 * ShotPreset.Gravity) + 1;
+        for (int step = fz.Int(10, 2500); step > 0 && birds.Count > 0; step--)
+        {
+            float dt = fz.Chance(0.9) ? (float)fz.Range(0.005, 0.1) : Dt(fz);
+            for (int i = birds.Count - 1; i >= 0; i--)
+            {
+                var (h, b, y0, lowest) = birds[i];
+                bool keep = core.Step(h, b, dt);
+                fz.Expect(WildCore.Finite(b.Position) && WildCore.Finite(b.Forward), $"a shot bird at {b.Position} heading {b.Forward}");
+                float g = Surface(b.Position.X, b.Position.Z);
+                if (float.IsFinite(g)) fz.Expect(b.Position.Y >= g - 1e-3f, $"a shot bird under the surface ({b.Position.Y} at {g})");
+                lowest = float.IsFinite(g) && float.IsFinite(lowest) ? MathF.Min(lowest, g) : float.NaN;     // NaN: it passed over a hole
+                birds[i] = (h, b, y0, lowest);
+                if (b.Phase == Phase.Shot && !b.Down)
+                {
+                    fz.Expect(b.Position.Y <= y0 + popUp, $"a shot bird rose {b.Position.Y - y0} units");
+                    // the time a fall from its height needs at the top falling speed, plus the climb to the apex and the speed-up: generous
+                    float fall = float.IsFinite(lowest) ? y0 - lowest : float.PositiveInfinity;
+                    fz.Expect(b.Clock <= MathF.Min(ShotPreset.FallMax, MathF.Max(fall, 0) / ShotPreset.FallSpeedMax * 2 + 8) + 0.3f, $"a shot bird still falling after {b.Clock} s (from {fall} units up)");
+                }
+                if (b.Phase == Phase.Shot && b.Down) fz.Expect(b.Clock <= ShotPreset.LieMax + 0.3f, $"a shot bird lying {b.Clock} s");
+                if (!keep) birds.RemoveAt(i);
+            }
+        }
+
+        // the API's queue
+        WildlifeApi.Reset();
+        WildlifeApi.On = true;
+        var pub = new List<(long, Vector3, Vector3)>();
+        for (int n = fz.Int(0, 30); n > 0; n--) pub.Add((n, fz.Chance(0.1) ? new Vector3(fz.Float(), 0, 0) : new Vector3((float)fz.Range(-1000, 1000), (float)fz.Range(0, 800), (float)fz.Range(-1000, 1000)), Vector3.Zero));
+        WildlifeApi.Publish([.. pub]);
+        for (int n = fz.Int(0, 80); n > 0; n--)
+        {
+            var at = fz.Chance(0.1) ? new Vector3(fz.Float(), fz.Float(), fz.Float()) : new Vector3((float)fz.Range(-1000, 1000), (float)fz.Range(0, 800), (float)fz.Range(-1000, 1000));
+            float r = fz.Chance(0.1) ? fz.Float() : (float)fz.Range(-10, 2000);
+            int est = WildlifeApi.Hit(at, r);
+            fz.Expect(est >= 0 && est <= pub.Count && (float.IsFinite(r) && r > 0 || est == 0), $"Hit({at}, {r}) = {est} of {pub.Count}");
+        }
+        fz.Expect(WildlifeApi.TakeHits().Count <= WildlifeApi.MaxHits, "more hits waiting than MaxHits");
+        WildlifeApi.Reset();
     }
 
     static void Near(PzaFuzz fz)

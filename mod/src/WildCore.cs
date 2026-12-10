@@ -65,7 +65,22 @@ public static class WingPreset
 public readonly record struct Corpse(long Key, Vector3 Position, float Age, bool Old);
 
 /// <summary>What a held bird is doing.</summary>
-public enum Phase { Gather = 1, Descend = 2, Approach = 3, Peck = 4, Flee = 5, Done = 6 }
+/// <summary>How a bird hit by a shot falls (0.16.0, the user: "I want to demo shooting birds out of the sky" with PZA's Air Combat; WildlifeApi).
+/// Hit, it goes limp: knocked a little up and sideways (KickUp, KickSide units/s), tumbling (SpinMin..SpinMax rad/s about a random axis), falling
+/// under Gravity (98 units/s^2 = 9.8 m/s^2) with Drag per second, never faster than FallSpeedMax; on the ground (or the water) it lies LieMin..LieMax s,
+/// then is handed back to the game out of sight. At most MaxShot birds are down or falling at once.</summary>
+public static class ShotPreset
+{
+    public const float Gravity = 98, Drag = 0.5f, FallSpeedMax = 160, KickUp = 30, KickSide = 25, SpinMin = 6, SpinMax = 14;
+    public const float LieMin = 30, LieMax = 60;
+    /// <summary>A bird still falling after FallMax s (over a hole in the ground's data, nothing under it) comes to rest where it is.</summary>
+    public const float FallMax = 25;
+    public const int MaxShot = 32;
+    /// <summary>The corpse key a shot bird carries (it belongs to no corpse).</summary>
+    public const long NoCorpse = long.MinValue;
+}
+
+public enum Phase { Gather = 1, Descend = 2, Approach = 3, Peck = 4, Flee = 5, Done = 6, Shot = 7 }
 
 /// <summary>One bird the rules hold: where it is and faces (written back to the game's bird each step), and its phase's state.</summary>
 public sealed class WildBird
@@ -90,6 +105,10 @@ public sealed class WildBird
     public float Delay, FlySpeed, FleeTop;
     public Vector3 FleeDir;
     public bool Scared;
+    // shot (0.16.0): its fall, its tumble, on the ground, and the step it came down (read once by the driver)
+    public Vector3 Vel, SpinAxis;
+    public float SpinRate;
+    public bool Down, JustDown;
 
     /// <summary>How the wings are drawn (a BirdFold pose; 0.7.0, smooth): beats in bursts while it circles high, glides down the spiral,
     /// beats to brake on the way in and folds as it touches down (the fold finishes on the ground), a hop's wing flick opens and closes them,
@@ -102,6 +121,7 @@ public sealed class WildBird
         Phase.Flee => Clock < Delay ? BirdFold.Full
             : Clock < Delay + WingPreset.Unfold ? BirdFold.Level(1 - WingPreset.Smooth((Clock - Delay) / WingPreset.Unfold))
             : BirdFold.FlapAt(Clock - Delay - WingPreset.Unfold, WingPreset.ClimbHz),
+        Phase.Shot => Down ? BirdFold.Full : BirdFold.Level(0.5f),     // limp, half-folded as it falls; folded where it lies
         _ => 0,
     };
 
@@ -254,6 +274,91 @@ public sealed class WildCore
 
     #region Taking a bird
 
+    /// <summary>How many birds are shot (falling or down) now.</summary>
+    public int ShotCount => _held.Values.Count(b => b.Phase == Phase.Shot);
+
+    /// <summary>A bird hit by a shot (bird thread, the driver's hit step): held already, it leaves its corpse; free, it is taken. It goes limp and
+    /// falls (Shot). Null when it can't be (already shot, not finite, MaxShot down already).</summary>
+    public WildBird? Shoot(object handle, Vector3 position, Vector3 forward, float speed, float scale)
+    {
+        if (!Finite(position) || !Finite(forward)) return null;
+        if (_held.TryGetValue(handle, out var b))
+        {
+            if (b.Phase == Phase.Shot) return null;
+            int n = _taken.GetValueOrDefault(b.Corpse) - 1;
+            if (n > 0) _taken[b.Corpse] = n;
+            else _taken.Remove(b.Corpse);
+            position = b.Position;
+            forward = b.Forward;
+            speed = b.FlySpeed > 0 ? b.FlySpeed : b.Phase is Phase.Peck or Phase.Approach ? 0 : b.Speed;
+        }
+        else
+        {
+            if (ShotCount >= ShotPreset.MaxShot) return null;
+            b = new WildBird { Scale = Math.Clamp(float.IsFinite(scale) ? scale : 1, 0.05f, 20) };
+            _held[handle] = b;
+            speed = Math.Clamp(float.IsFinite(speed) ? speed : 300, 0, 700);
+        }
+        var f = Unit(forward, Vector3.UnitZ);
+        float a = Range(0, MathF.Tau);
+        b.Phase = Phase.Shot;
+        b.Corpse = ShotPreset.NoCorpse;
+        b.Position = position;
+        b.Forward = f;
+        b.Speed = Math.Clamp(speed, 0, 700);
+        b.Vel = f * (b.Speed * 0.5f) + new Vector3(MathF.Cos(a) * ShotPreset.KickSide, ShotPreset.KickUp, MathF.Sin(a) * ShotPreset.KickSide);
+        b.Vel.Y = MathF.Min(b.Vel.Y, 2 * ShotPreset.KickUp);     // a bird hit in a steep climb pops up a little, it doesn't fly on up
+        b.SpinAxis = Unit(new Vector3(Range(-1, 1), Range(-1, 1), Range(-1, 1)), Vector3.UnitX);
+        b.SpinRate = Range(ShotPreset.SpinMin, ShotPreset.SpinMax);
+        b.Down = b.JustDown = false;
+        b.Clock = 0;
+        b.Length = Range(ShotPreset.LieMin, ShotPreset.LieMax);
+        Burst(position);
+        Count("shot.hit");
+        return b;
+    }
+
+    /// <summary>A falling shot bird: gravity, drag, tumbling; on the ground (or the water) it lies, nose down, until its time is up (true: keep).</summary>
+    bool ShotStep(WildBird b, float dt)
+    {
+        b.Clock += dt;
+        if (b.Down) return b.Clock < b.Length;
+        b.Vel.Y -= ShotPreset.Gravity * dt;
+        b.Vel *= MathF.Max(0, 1 - ShotPreset.Drag * dt);
+        if (b.Vel.Y < -ShotPreset.FallSpeedMax) b.Vel.Y = -ShotPreset.FallSpeedMax;
+        b.Position += b.Vel * dt;
+        b.Forward = Unit(Vector3.Transform(b.Forward, Quaternion.CreateFromAxisAngle(b.SpinAxis, b.SpinRate * dt)), Vector3.UnitZ);
+        float g = Surface(b.Position.X, b.Position.Z);
+        if (float.IsFinite(g) && b.Position.Y <= g)
+        {
+            b.Position.Y = g;
+            b.Down = b.JustDown = true;
+            b.Vel = Vector3.Zero;
+            b.Clock = 0;
+            var flat = new Vector3(b.Forward.X, 0, b.Forward.Z);
+            b.Forward = Unit(Unit(flat, Vector3.UnitZ) + new Vector3(0, -0.35f, 0), Vector3.UnitZ);   // lying on its breast
+            Count("shot.down");
+        }
+        else if (b.Clock >= ShotPreset.FallMax)
+        {
+            b.Down = b.JustDown = true;
+            b.Vel = Vector3.Zero;
+            b.Clock = 0;
+            Count("shot.down_lost");
+        }
+        return true;
+    }
+
+    /// <summary>A puff where a bird is hit (the bite queue's blood mist, played on the host when Blood is on).</summary>
+    void Burst(Vector3 at)
+    {
+        if (!Finite(at)) return;
+        lock (_bites)
+        {
+            if (_bites.Count < Preset.BiteQueue) _bites.Add(at);      // the same cap as the bites (full: no puff)
+        }
+    }
+
     /// <summary>A free bird of the game's flight, this step: it may take the corpse that pulls it hardest (not full, in reach, not on cooldown).
     /// Returns the held bird, or null when it stays with the game.</summary>
     public WildBird? TryClaim(object handle, Vector3 position, Vector3 forward, float speed, float scale, float dt)
@@ -331,6 +436,14 @@ public sealed class WildCore
         dt = Math.Min(Clean(dt), 0.25f);
         var (keepP, keepF) = (b.Position, b.Forward);
 
+        if (b.Phase == Phase.Shot)
+        {
+            bool keep = ShotStep(b, dt);
+            Settle(b, keepP, keepF);
+            if (b.Phase == Phase.Shot && keep) return true;
+            Count("shot.gone");
+            return Let(handle, b, Range(ShotPreset.LieMin, ShotPreset.LieMax));
+        }
         if (!React(b)) return Let(handle, b, b.Scared ? Range(Preset.CooldownMin, Preset.CooldownMax) : 0);
         bool done = Move(b, dt);
         Settle(b, keepP, keepF);

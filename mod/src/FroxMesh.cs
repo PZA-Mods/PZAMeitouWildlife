@@ -29,9 +29,12 @@ public sealed class FroxAsset
     public float[] Seconds = [];
 
     /// <summary>Reads a .pzaf; throws InvalidDataException on anything malformed (sizes are checked before every read).</summary>
-    public static FroxAsset Read(byte[] file)
+    public static FroxAsset Read(byte[] file) => Read(file, Magic);
+
+    /// <summary>Reads a .pzaf of this layout under another 8-byte magic (the Frogillo's "PZAFROG1", FrogMesh).</summary>
+    public static FroxAsset Read(byte[] file, string magic)
     {
-        if (file.Length < 8 || System.Text.Encoding.ASCII.GetString(file, 0, 8) != Magic) throw new InvalidDataException("not a froxlotl bake");
+        if (magic.Length != 8 || file.Length < 8 || System.Text.Encoding.ASCII.GetString(file, 0, 8) != magic) throw new InvalidDataException("not a " + magic + " bake");
         using var inflate = new DeflateStream(new MemoryStream(file, 8, file.Length - 8), CompressionMode.Decompress);
         using var buffer = new MemoryStream();
         inflate.CopyTo(buffer);
@@ -185,7 +188,9 @@ public static class FroxMesh
         s_lastStep = now;
         if (Asset is null) return;
         Driver.StepFrox(dt);
-        BiteEffects.PlaySplashes(Driver.Frox.TakeSplashes());
+        var splashes = Driver.Frox.TakeSplashes();
+        BiteEffects.PlaySplashes(splashes);
+        SwampSounds.Play(splashes, SoundPlan.Kind.Frox);
         foreach (var f in Driver.Frox.Snapshot())
         {
             string name = PieceName(f.Colour, f.Clip, f.Frame);

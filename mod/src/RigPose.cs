@@ -53,6 +53,8 @@ public static class RigPreset
                 if (b.Clock < b.Delay) return new(RigClip.Idle, Loop(b.Clock, IdleSeconds));
                 if (b.Clock < b.Delay + TakeOffPlay) return new(RigClip.TakeOff, TakeOffPart * Unit((b.Clock - b.Delay) / TakeOffPlay));
                 return new(RigClip.Flap, Loop(b.Clock - b.Delay - TakeOffPlay, 1 / WingPreset.ClimbHz));
+            case Phase.Shot:     // limp: wings spread and still while it tumbles down, folded where it lies
+                return b.Down ? new(RigClip.Land, 0.999f) : new(RigClip.Glide, 0);
             default:
                 return new(RigClip.Glide, Loop(b.Clock, GlideSeconds));
         }

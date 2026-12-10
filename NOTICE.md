@@ -12,6 +12,8 @@ Unofficial fan-made mod; not affiliated with Lo-Fi Games or the Meitou project.
   ([Mesh2Motion/mesh2motion-app](https://github.com/Mesh2Motion/mesh2motion-app)), CC0 1.0; fitted and baked by PZA
   (`mod/tools/birds/bake_bird_rig.py`; `mod/tools/birds/meshopt_decode.py` reads its EXT_meshopt_compression files, written by PZA from
   the extension's public spec). The bird model itself is the game's, read from your install.
+- **The water sounds** (`mod/assets/sounds/`): "Soft plop" by headwalker and "Water splash" by nilbul (Freesound uploads, from Pixabay
+  under the Pixabay Content License), trimmed and levelled by PZA. Not to be passed on as files on their own (`mod/assets/sounds/CREDITS.md`).
 - **The Mire Stilt** (`mod/assets/stilt/`): models and textures by PZA (made with Meshy on PZA's own plan); skeleton and animations by
   **[Mesh2Motion](https://mesh2motion.org)** (CC0 1.0) with three neck bones, the wade and the hunt added by PZA
   (`mod/tools/stilt/stilt_rig.py`, `bake_stilt.py`).

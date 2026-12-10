@@ -1,5 +1,10 @@
 // PZA's Wildlife for Meitou. Author: PZA. Licence: GPLv3 or later.
-// The frog's model and its drawing. 0.7.0 (user 2026-11-27, "Left is best"): the frog is the game's own Gorillo (frog_gorilla.mesh, read
+// The frog's model and its drawing. 0.13.0 (user 2026-11-27): the frog is the Frogillo, PZA's own Swamp frog (Mire colours; modelled in
+// Meshy from PZA's concept sheet), on Mesh2Motion's CC0 fox rig, baked by mod/tools/frog/bake_frogillo.py into assets/frog/frogillo.pzaf
+// (FroxAsset's layout: idle, hop, leap and swim frames, all in place) with its colours in assets/frog/textures/mire.png (alpha = gloss:
+// the skin matte, the eyes wet). Each (clip, frame) is one debris mesh ("pza.frog.mesh#f2.7?pza.frog.mire.png"), built when first asked
+// for. A game without the bake (or its texture) falls back to the Gorillo frog below (logged once).
+// Before 0.13.0: 0.7.0 (user 2026-11-27, "Left is best"): the frog is the game's own Gorillo (frog_gorilla.mesh, read
 // from the install each run, never copied) shrunk to frog size and a little flatter, with its own texture layout on the lizard coat
 // (coat02-lizard.dds); its pose (Shape: tucked to stretched, FrogPreset.Pose) is one variant per step, made the same way. A game without
 // the Gorillo gets the code-made frog below in the same poses.
@@ -60,6 +65,61 @@ public static class FrogMesh
                && clip >= 0 && clip < GorilloBake.Clips.Length && frame >= 0 && frame < GorilloBake.Clips[clip].Frames;
     }
 
+    #region The Frogillo (0.13.0)
+
+    public const string BakeMagic = "PZAFROG1", BakeTexture = "pza.frog.mire.png";
+    static FroxAsset? s_frogillo;
+    static bool s_frogilloTried;
+
+    /// <summary>The Frogillo's bake, read once from the mod's folder (null, logged once, when it is missing or malformed).</summary>
+    public static FroxAsset? Frogillo
+    {
+        get
+        {
+            if (s_frogilloTried) return s_frogillo;
+            s_frogilloTried = true;
+            string path = Path.Combine(FroxMesh.Folder, "assets", "frog", "frogillo.pzaf");
+            try
+            {
+                s_frogillo = FroxAsset.Read(File.ReadAllBytes(path), BakeMagic);
+                Log.Line($"frogs: the Frogillo bake read ({s_frogillo.Vertices} vertices, idle/hop/leap/swim {string.Join("/", s_frogillo.Frames.Select(c => c.Length))} frames)");
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Log.Line("frogs: no Frogillo (" + path + ": " + e.Message + "), the Gorillo frog is drawn");
+            }
+            return s_frogillo;
+        }
+    }
+
+    /// <summary>A Frogillo frame's name: "pza.frog.mesh#f2.7?pza.frog.mire.png" (clip and frame clamped to the bake's, or to
+    /// <paramref name="frames"/> per clip when given).</summary>
+    public static string BakeName(int clip, float u, int[] frames)
+    {
+        clip = Math.Clamp(clip, 0, frames.Length - 1);
+        int n = Math.Max(frames[clip], 1);
+        int frame = float.IsFinite(u) ? Math.Clamp((int)(u * n), 0, n - 1) : 0;
+        return $"{Name}#f{clip}.{frame}?{BakeTexture}";
+    }
+
+    /// <summary>Clip and frame from a Frogillo frame's name; false for anything else (or past <paramref name="frames"/>).</summary>
+    public static bool ParseBake(string file, int[] frames, out int clip, out int frame)
+    {
+        clip = frame = 0;
+        int at = file.IndexOf("#f", StringComparison.Ordinal), dot = at < 0 ? -1 : file.IndexOf('.', at), end = file.IndexOf('?');
+        if (!Is(file) || at < 0 || dot < 0) return false;
+        if (end < dot) end = file.Length;
+        return int.TryParse(file.AsSpan(at + 2, dot - at - 2), out clip) && int.TryParse(file.AsSpan(dot + 1, end - dot - 1), out frame)
+               && clip >= 0 && clip < frames.Length && frame >= 0 && frame < frames[clip];
+    }
+
+    static int[] FrameCounts(FroxAsset asset) => [.. asset.Frames.Select(c => c?.Length ?? 0)];
+
+    /// <summary>The Gorillo's clip for one of ours (no swim there: the run's last frame, as before 0.13.0).</summary>
+    public static (int Clip, float U) GorilloClip(int clip, float u) => clip >= FrogPreset.ClipSwim ? (2, 0.999f) : (clip, u);
+
+    #endregion
+
     #region Drawing
 
     /// <summary>Host thread, once a frame (AddPieces postfix): steps the frogs and adds one piece per frog out, placed by the model's middle.</summary>
@@ -69,13 +129,18 @@ public static class FrogMesh
         float dt = s_lastStep == 0 ? 0 : (float)System.Diagnostics.Stopwatch.GetElapsedTime(s_lastStep, now).TotalSeconds;
         s_lastStep = now;
         Driver.StepFrogs(dt);
-        BiteEffects.PlaySplashes(Driver.Frogs.TakeSplashes());
+        var splashes = Driver.Frogs.TakeSplashes();
+        BiteEffects.PlaySplashes(splashes);
+        SwampSounds.Play(splashes, SoundPlan.Kind.Frog);
 
         var frogs = Driver.Frogs.Snapshot();
         if (frogs.Length == 0) return;
+        var frogillo = Frogillo;
+        var counts = frogillo is null ? null : FrameCounts(frogillo);
         foreach (var f in frogs)
         {
-            string name = s_bakeFailed ? PoseName(f.Pose) : AnimName(f.Clip, f.U);
+            var (gc, gu) = GorilloClip(f.Clip, f.U);
+            string name = counts is not null ? BakeName(f.Clip, f.U, counts) : s_bakeFailed ? PoseName(f.Pose) : AnimName(gc, gu);
             if (centreOf(name) is not { } centre) continue;
             var rotation = Quaternion.CreateFromYawPitchRoll(f.Yaw, f.Pitch, 0);
             pieces.Add(new DebrisPiece(name, f.Scale, rotation, f.Position + Vector3.Transform(centre * f.Scale, rotation), Id: f.Id));
@@ -93,6 +158,20 @@ public static class FrogMesh
         var meshes = Access.Meshes(renderer);
         if (meshes.Contains(file)) return meshes[file];
         object? mesh = null;
+        if (Frogillo is { } frogillo && ParseBake(file, FrameCounts(frogillo), out int bc, out int bf))
+        {
+            try
+            {
+                string path = Path.Combine(FroxMesh.Folder, "assets", "frog", "textures", "mire.png");
+                // the PNG's own alpha is the gloss (matte skin, wet eyes): kept as it is
+                string diffuse = FroxMesh.Textures.RegisterImage(renderer, BakeTexture, () => File.Exists(path) ? FroxMesh.Textures.Load(path) : null) ? BakeTexture : Texture;
+                mesh = Access.Build(renderer, file[..file.IndexOf('?')], frogillo.Mesh(bc, bf), diffuse);
+                Counters.Add("frogs.frogillo_frame_made");
+            }
+            catch (Exception e) { Log.Exception("frog.frogillo", e); }
+            meshes[file] = mesh;
+            return mesh;
+        }
         if (ParseAnim(file, out int clip, out int frame))
         {
             try

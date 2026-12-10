@@ -41,7 +41,15 @@ public static class Driver
     /// <summary>Hands the rules an input directly (the offline check and the fuzz harness, which have no game host).</summary>
     public static void SetInput(Input input) => s_input = input;
     static volatile bool s_on = true;
-    public static bool On { get => s_on; set => s_on = value; }
+    public static bool On
+    {
+        get => s_on;
+        set
+        {
+            s_on = value;
+            WildlifeApi.On = value;
+        }
+    }
 
     #region Host thread: the corpses and the people
 
@@ -58,6 +66,7 @@ public static class Driver
             s_world = session.World;
             s_seen.Clear();
             Core.Reset();
+            WildlifeApi.Reset();
             FoldedMeshes.Reset();
             Fireflies.Reset();
             Frogs.Reset();
@@ -192,6 +201,8 @@ public static class Driver
         }
         core.Advance(dt);
         s_lastDt = dt;
+        s_eye = eye;
+        ApplyHits(flocks, eye);
         if (core.CorpseCount == 0 && core.HeldCount == 0)
         {
             Log.Tick(core);
@@ -211,6 +222,60 @@ public static class Driver
         }
         Log.Tick(core);
     }
+
+    #region Shots (WildlifeApi, 0.16.0)
+
+    static Vector3 s_eye = new(float.NaN);
+    /// <summary>Birds farther than this from the camera eye are left out of WildlifeApi.Birds (units: 400 m).</summary>
+    public const float ApiReach = 4000;
+    static readonly List<(long, Vector3, Vector3)> s_copy = [];
+
+    /// <summary>Bird thread, once a step: the copy of the birds in the air near the eye for WildlifeApi.Birds, and the queued hits applied to
+    /// the birds' places now (each bird within a hit's radius is shot: WildCore.Shoot).</summary>
+    static void ApplyHits(BirdFlocks flocks, Vector3 eye)
+    {
+        var hits = WildlifeApi.TakeHits();
+        s_copy.Clear();
+        float reach2 = ApiReach * ApiReach;
+        foreach (var group in Access.Groups(flocks))
+        {
+            var kind = Access.Kind(group!);
+            var birds = Access.Birds(group!);
+            foreach (var bird in birds)
+            {
+                if (bird is null) continue;
+                var p = Access.Position(bird);
+                if (!WildCore.Finite(p)) continue;
+                bool held = Core.TryGet(bird, out var h);
+                if (held && h.Phase == Phase.Shot) continue;
+                bool inAir = held ? h.Phase is not (Phase.Peck or Phase.Approach) : Access.State(bird) is not BirdFlocks.BirdState.Rest;
+                var fwd = WildCore.Unit(Access.Forward(bird), Vector3.UnitZ);
+                var vel = held ? fwd * (h.FlySpeed > 0 ? h.FlySpeed : h.Speed) : fwd * kind.Speed;
+                if (inAir && WildCore.Finite(eye) && Vector3.DistanceSquared(p, eye) <= reach2) s_copy.Add((Access.Id(bird), p, vel));
+                foreach (var (at, radius) in hits)
+                {
+                    if (Vector3.DistanceSquared(p, at) > radius * radius) continue;
+                    if (Core.Shoot(bird, p, fwd, kind.Speed, Access.Scale(bird)) is null) continue;
+                    if (!held) Take(bird, birds);
+                    Counters.Add("api.shot");
+                    break;
+                }
+            }
+        }
+        WildlifeApi.Publish([.. s_copy]);
+    }
+
+    /// <summary>Where a shot bird goes back to the game once it has lain its time: out of sight, 400 m beyond it from the eye and high up.</summary>
+    public static Vector3 OutOfSight(Vector3 lay, Vector3 eye)
+    {
+        if (!WildCore.Finite(lay)) return new Vector3(0, 3000, 0);
+        if (!WildCore.Finite(eye)) return lay + new Vector3(0, 2000, 0);
+        var away = new Vector3(lay.X - eye.X, 0, lay.Z - eye.Z);
+        away = WildCore.Unit(away, Vector3.UnitX);
+        return new Vector3(eye.X, Math.Max(lay.Y, eye.Y), eye.Z) + away * 4000 + new Vector3(0, 800, 0);     // past a flock's usual draw distance: the game takes it as gone and spawns it again by its own rules
+    }
+
+    #endregion
 
     static readonly List<Corpse> s_near = [];
     static readonly List<Vector3> s_nearThreats = [];
@@ -250,8 +315,14 @@ public static class Driver
             if (On && Patches.FoldOn) NoteFree(bird);
             return true;
         }
+        bool shot = held.Phase == Phase.Shot;
         bool keep = core.Step(bird, held, dt);
-        Access.Position(bird) = held.Position;
+        if (held.JustDown)
+        {
+            held.JustDown = false;
+            WildlifeApi.NoteDown(Access.Id(bird), held.Position);
+        }
+        Access.Position(bird) = shot && !keep ? OutOfSight(held.Position, s_eye) : held.Position;
         Access.Forward(bird) = held.Forward;
         if (!keep) GiveBack(bird);
         else if (Patches.FoldOn)
