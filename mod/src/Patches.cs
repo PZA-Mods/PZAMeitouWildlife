@@ -30,6 +30,7 @@ public static class Patches
         lines.Add(ApplyFold(h));
         lines.Add(ApplyFireflies(h));
         if (FirefliesOn) lines.Add(ApplyFireflyLights(h));
+        lines.Add(BonesLook.Apply(h));
         lines.Add(NightSoundsHooks.Apply(h, name => new HarmonyMethod(AccessTools.Method(typeof(NightSoundsHooks), name))));
         return lines;
     }
@@ -226,11 +227,31 @@ public static class Patches
     {
         try
         {
-            if ((Driver.On || Driver.Settings.Fireflies) && Access.Session(__instance) is { } session)
-                Driver.Feed(session, Access.BiomeName(__instance, session), Access.RainStrength(__instance), Access.TerrainHeight(__instance));
+            var raw = Access.RawSession(__instance);
+            var view = JoinedGame.View(raw);
+            NoteJoined(raw, view);
+            if (view is { Joined: true }) BonesLook.SeeDead(view);   // before the toggles: the corpse clock runs with birds and fireflies off
+            if ((Driver.On || Driver.Settings.Fireflies) && view is not null)
+                Driver.Feed(view, Access.BiomeName(__instance, view.Pivot), Access.RainStrength(__instance), Access.TerrainHeight(__instance));
             BiteEffects.Play(Driver.Core);   // host thread, between bird steps
         }
         catch (Exception e) { Log.Exception("feed", e); }
+    }
+
+    static bool s_joinedNoted;
+
+    /// <summary>The last step's session was a joined game's replica (for the status command).</summary>
+    public static bool InJoinedGame => s_joinedNoted;
+
+    /// <summary>Multiplayer (joined game): one line per join (again after a single-player session was back) saying how the mod runs there.</summary>
+    static void NoteJoined(object? raw, SessionView? view)
+    {
+        if (raw is null or global::Meitou.Game.Host.WorldSession) { s_joinedNoted = false; return; }
+        if (s_joinedNoted) return;
+        s_joinedNoted = true;
+        Log.Line(view is not null
+            ? "multiplayer: joined game; birds, fireflies, swamp creatures and skeletons run from what this player sees (a corpse's age counts from when this player first saw it dead)."
+            : "multiplayer: birds at carrion, fireflies, swamp creatures and skeletons are not available in a joined game on this Meitou; they stay off until you play single player. Night sounds stay on.");
     }
 
     static void UpdatePrefix(BirdFlocks __instance, float dt, Vector3 eye, Vector3 focus)

@@ -1,8 +1,9 @@
 # PZA's Wildlife for Meitou
 
-> **Version 0.16.0** (2026-12-05) · beta · code mod for [Meitou](https://github.com/VlcekM/MeitouClient) `>=0.20.1`
+> **Version 0.16.3** (2026-12-13) · beta · code mod for [Meitou](https://github.com/VlcekM/MeitouClient) `>=0.20.1`
 > (checked up to 0.26.3) · author: PZA · GPLv3
-> New since 0.12.0: the Frogillo (PZA's own Swamp frog), water sounds, the Mire Stilt's flight; with PZA's Air Combat, flak and missiles
+> 0.16.3: corpses can turn to skeletons (Settings > Mods, off by default), and the bones stay after the body is gone. Works in multiplayer.
+> New console command: wildlife status. Since 0.12.0: the Frogillo (PZA's own Swamp frog), water sounds, the Mire Stilt's flight; with PZA's Air Combat, flak and missiles
 > knock birds out of the air (other mods can do the same through `WildlifeApi`).
 
 **Kenshi's world, a little more alive.** Birds come down to the dead. The Swamp gets fireflies, louder nights, frogs on the banks and

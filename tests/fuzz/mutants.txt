@@ -380,3 +380,40 @@
             if (s_hits.Count >= MaxHits * 100)
 >>>
 
+
+@@ WL-bones-uv | PZAMeitouWildlife\mod\src\BonesCore.cs | bones | a prop's texture coordinates kept as the prop has them (v down to -34: the body texture's border, black bones)
+<<<
+            float v = float.IsFinite(uv.Y) && hi >= lo ? 0.01f + 0.98f * Math.Clamp((uv.Y - lo) / span, 0f, 1f) : 0.5f;
+===
+            float v = float.IsFinite(uv.Y) ? uv.Y : 0.5f;
+>>>
+
+@@ WL-bones-clock | PZAMeitouWildlife\mod\src\BonesCore.cs | bones | every corpse turns at once (the setting's hours ignored)
+<<<
+    public static bool Turned(double ageHours, float hours) => double.IsFinite(ageHours) && ageHours >= ClampHours(hours);
+===
+    public static bool Turned(double ageHours, float hours) => double.IsFinite(ageHours) && ageHours >= 0;
+>>>
+
+@@ WL-remains-decay | PZAMeitouWildlife\mod\src\RemainsCore.cs | remains | any corpse that is gone leaves remains, not only one the game removed at the 12-hour rule (an unloading area leaves bones floating)
+<<<
+    public static bool Decayed(double ageHours) => double.IsFinite(ageHours) && ageHours >= RemainsPreset.DecayedAt;
+===
+    public static bool Decayed(double ageHours) => double.IsFinite(ageHours) && ageHours >= 0;
+>>>
+
+@@ WL-remains-expire | PZAMeitouWildlife\mod\src\RemainsCore.cs | remains | the remains never end (the hours are ignored)
+<<<
+        return (tick - start) * tickSeconds / BonesPreset.SecondsPerGameHour >= ClampHours(hours);
+===
+        return (tick - start) * tickSeconds / BonesPreset.SecondsPerGameHour >= ClampHours(hours) * 1000;
+>>>
+
+@@ WL-bones-seen | PZAMeitouWildlife\mod\src\BonesCore.cs | bones | joined game: a corpse's clock starts again every time it is looked at (it never turns)
+<<<
+            return at;
+        }
+===
+            return tick;
+        }
+>>>

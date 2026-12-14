@@ -59,11 +59,11 @@ public static class Driver
 
     /// <summary>From the snapshot: every dead character (animal or not) within reach of the camera eye is a corpse, every conscious living one a
     /// threat. A corpse's age counts from the tick it was first seen dead.</summary>
-    public static void Feed(WorldSession session, string? biomeName = null, float rain = 0f, Func<float, float, float>? terrain = null)
+    public static void Feed(SessionView view, string? biomeName = null, float rain = 0f, Func<float, float, float>? terrain = null)
     {
-        if (!ReferenceEquals(s_world, session.World))
+        if (!Equals(s_world, view.Key))
         {
-            s_world = session.World;
+            s_world = view.Key;
             s_seen.Clear();
             Core.Reset();
             WildlifeApi.Reset();
@@ -76,15 +76,15 @@ public static class Driver
             Counters.Add("feed.new_world");
         }
         var prev = s_env;
-        var pivot = session.Camera.Current.Target;
+        var pivot = view.Pivot;
         s_env = new EnvState(
-            session.World?.GameHours ?? 12.0,
+            view.GameHours,
             FireflyCore.IsSwampBiome(biomeName),
             rain,
-            session.TimeScale <= 0,
+            view.Paused,
             WildCore.Finite(pivot) ? pivot : prev.Focus,
             terrain ?? prev.Ground);
-        var snapshot = session.CurrentSnapshot;
+        var snapshot = view.Snapshot;
         var people = new List<Vector3>();
         var at = s_env.Focus;
         if (WildCore.Finite(at))
@@ -93,8 +93,7 @@ public static class Driver
                     && (c.Position.X - at.X) * (c.Position.X - at.X) + (c.Position.Z - at.Z) * (c.Position.Z - at.Z) < 1000f * 1000f)
                     people.Add(c.Position);
         s_people = people;
-        float tickSeconds = session.World?.TickSeconds is > 0 and var ts ? ts : 1 / 30f;
-        s_input = Read(snapshot.Characters, snapshot.Tick, tickSeconds);
+        s_input = Read(snapshot.Characters, snapshot.Tick, view.TickSeconds);
     }
 
     /// <summary>Host/render thread, once a frame inside ParticleRenderer.Prepare: steps fireflies independently of BirdFlocks.</summary>

@@ -15,6 +15,7 @@ public sealed class WildlifeMod : IMod
         FroxMesh.Folder = context.Folder;
         BirdRig.Folder = context.Folder;
         StiltMesh.Folder = context.Folder;
+        BonesLook.Folder = context.Folder;
         context.AddSettings(Driver.Settings);   // saved values are applied before this returns
 
         string version = typeof(WildlifeMod).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
@@ -29,6 +30,7 @@ public sealed class WildlifeMod : IMod
         if (!Start(context.Harmony)) return;
         Log.Line(BiteEffects.Setup(context));
         Log.Line(SwampSounds.Setup(context));
+        Log.Line(ConsoleCommands.Register(context, version));
         context.AddDebugCommand(Strings.T("debug.toggle"), _ =>
         {
             Driver.Settings.Carrion = !Driver.Settings.Carrion;
@@ -48,6 +50,7 @@ public sealed class WildlifeMod : IMod
         try
         {
             foreach (var line in Patches.Apply(harmony)) Log.Line(line);
+            Log.Line(Access.JoinedLine);
             return true;
         }
         catch (Exception e)

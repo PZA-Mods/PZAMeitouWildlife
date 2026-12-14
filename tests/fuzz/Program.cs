@@ -17,6 +17,14 @@
 //                 only on the shallows' floor, never grounded with someone in the flee radius, a flying body never under the clearance, a wade
 //                 never faster than its feet, frames in range, names round-trip, prey asked only within beak reach, splashes capped; a
 //                 froxlotl bake is refused as a stilt bake.
+//   bones         Skeletons (2026-12-05): BonesCore's rules over nasty clocks and settings (never turned when not dead, the setting held in 1..11,
+//                 an age never negative); BonesBuild over random props (junk corners, NaN, uneven data, indices past the end) on human-like
+//                 skeletons (scaled, bones missing or NaN): never throws, a body it makes has every triangle inside its vertices, every texture
+//                 coordinate inside 0..1 (Meitou clamps a body texture at its border), every vertex on a recipe bone; a body made of finite
+//                 props is finite and Meitou's own OgreMeshReader reads the written file back vertex for vertex; Bind never throws on cycles.
+//   remains       RemainsBook / RemainsRules (2026-12-05): over random corpses, ages, ticks, settings and gone / wanted answers: never more remains
+//                 than the cap, a remains only from a corpse last drawn at the 12-hour rule's age or older, none when the setting is 0, none left after
+//                 the hours (or when the clock ran back), a corpse still in the world never gets remains, a key drawn again has none.
 //   driver.near   Driver.Near: at most 32 corpses, all within reach of the eye and the nearest ones, every person kept is near a kept corpse.
 using System.Numerics;
 using PZA.MeitouUi.Fuzz;
@@ -34,7 +42,16 @@ static class Program
                                          "flee.calm", "release", "release.corpse_gone", "descend.aborted", "bite", "bite.dropped" })
                 fz.Expect(fz.Counted("rule." + rule) > 0, $"rule '{rule}' never fired in {fz.Case + 1} cases (a rule that never fires is a failed test)");
         }),
+        PzaFuzzUi.HostShape(),
         new("driver.near", 5000, Near),
+        new("remains", 3000, RemainsTarget, fz =>
+            fz.Expect(fz.Counted("rule.remains.made") > 0 && fz.Counted("rule.remains.ended") > 0 && fz.Counted("rule.remains.unloaded") > 0,
+                "remains were never made, never ended, or never dropped for an unloaded area")),
+        new("bones", 1500, BonesTarget, fz =>
+        {
+            fz.Expect(fz.Counted("rule.bones.made") > 0 && fz.Counted("rule.bones.refused") > 0 && fz.Counted("rule.bones.turned") > 0,
+                "the bones body was never made, never refused, or no corpse ever turned");
+        }),
         new("fold", 20000, FoldTarget),
         new("wings", 20000, WingsTarget),
         new("sounds", 20000, SoundTarget),
@@ -867,5 +884,169 @@ static class Program
             fz.Expect(inReach.Except(near).All(c => Flat2(c.Position - eye) >= worstKept), "a nearer corpse was dropped for a farther one");
         }
         fz.Expect(people.All(t => near.Any(c => Flat2(t - c.Position) < 800 * 800)), "a person kept far from every kept corpse");
+    }
+
+    /// <summary>The male rig's bind places (rounded, MeitouClient-independent), for skeletons the fuzz bends and breaks.</summary>
+    static readonly (string Name, Vector3 At)[] HumanBind =
+    [
+        ("Bip01 Pelvis", new(0, 9.96f, -0.2f)), ("Bip01 Spine", new(0, 10.1f, -0.3f)), ("Bip01 Spine1", new(0, 11.5f, -0.5f)),
+        ("Bip01 Spine2", new(0, 13.1f, -0.8f)), ("Bip01 Neck", new(0, 16.1f, -0.4f)), ("Bip01 Head", new(0, 17.4f, 0.1f)), ("Bip01 Jaw", new(0, 17.8f, 0.2f)),
+        ("Bip01 L UpperArm", new(1.8f, 15.2f, -0.5f)), ("Bip01 L Forearm", new(1.8f, 12.4f, -0.5f)), ("Bip01 L Hand", new(1.8f, 9.1f, -0.5f)),
+        ("Bip01 R UpperArm", new(-1.9f, 15.2f, -0.5f)), ("Bip01 R Forearm", new(-1.9f, 12.4f, -0.5f)), ("Bip01 R Hand", new(-1.9f, 9.1f, -0.5f)),
+        ("Bip01 L Thigh", new(1f, 10f, -0.2f)), ("Bip01 L Calf", new(1f, 5.6f, -0.2f)), ("Bip01 L Foot", new(1f, 1f, -0.2f)),
+        ("Bip01 L Toe0", new(1.2f, 0f, 1.5f)), ("Bip01 L Toe0Nub", new(1.3f, 0f, 1.9f)),
+        ("Bip01 R Thigh", new(-1f, 10f, -0.2f)), ("Bip01 R Calf", new(-1f, 5.6f, -0.2f)), ("Bip01 R Foot", new(-1f, 1f, -0.2f)),
+        ("Bip01 R Toe0", new(-1.3f, 0f, 1.5f)), ("Bip01 R Toe0Nub", new(-1.4f, 0f, 1.9f)),
+    ];
+
+    static BonesPart? FuzzPart(PzaFuzz fz, bool nasty)
+    {
+        if (nasty && fz.Chance(0.03)) return null;
+        int n = fz.Int(nasty && fz.Chance(0.05) ? 0 : 3, 60);
+        var p = new Vector3[n];
+        var nm = new Vector3[nasty && fz.Chance(0.03) ? Math.Max(0, n - 1) : n];
+        var uv = new Vector2[n];
+        for (int i = 0; i < n; i++)
+        {
+            p[i] = nasty && fz.Chance(0.05) ? new Vector3(fz.Float(), fz.Float(), fz.Float()) : new Vector3((float)fz.Range(-3, 3), (float)fz.Range(-1, 1), (float)fz.Range(-3, 3));
+            uv[i] = nasty && fz.Chance(0.05) ? new Vector2(fz.Float(), fz.Float()) : new Vector2((float)fz.Range(0, 1), (float)fz.Range(-34, 1));
+        }
+        for (int i = 0; i < nm.Length; i++) nm[i] = nasty && fz.Chance(0.05) ? new Vector3(fz.Float(), fz.Float(), fz.Float()) : Vector3.Normalize(new Vector3((float)fz.Range(-1, 1), 1, (float)fz.Range(-1, 1)));
+        var tris = new int[3 * fz.Int(nasty && fz.Chance(0.05) ? 0 : 1, 40)];
+        for (int i = 0; i < tris.Length; i++) tris[i] = nasty && fz.Chance(0.02) ? fz.IntNasty() : fz.Int(0, Math.Max(0, n - 1));
+        return new BonesPart(p, nm, uv, tris);
+    }
+
+    static void BonesTarget(PzaFuzz fz)
+    {
+        // the rules
+        long tick = fz.Chance(0.2) ? fz.IntNasty() : fz.Int(0, 10_000_000), died = fz.Chance(0.3) ? fz.IntNasty() : fz.Int(-1, 10_000_000);
+        double ts = fz.Chance(0.2) ? fz.Double() : 1 / 30.0;
+        float hours = fz.Chance(0.3) ? fz.Float() : (float)fz.Range(0, 12);
+        double age = BonesCore.AgeHours(tick, died, ts);
+        float held = BonesCore.ClampHours(hours);
+        fz.Expect(held >= BonesPreset.MinHours && held <= BonesPreset.MaxHours, $"setting {hours} held as {held}");
+        fz.Expect(double.IsNaN(age) || age >= 0, $"age {age} below zero");
+        bool turned = BonesCore.Turned(age, hours);
+        fz.Expect(!(turned && died < 0), "a character with no time of death turned to bones");
+        fz.Expect(!turned || age >= held, $"turned at {age} h before the setting's {held} h");
+        if (turned) fz.Count("rule.bones.turned");
+
+        // a joined game's clock (SeenDead): a corpse's start is the first tick it was seen at, never in the future
+        var seen = new SeenDead();
+        var first = new Dictionary<long, long>();
+        long now = fz.Int(0, 1000);
+        for (int n = fz.Int(1, 60); n > 0; n--)
+        {
+            now += fz.Chance(0.1) ? -fz.Int(1, 500) : fz.Int(0, 300);
+            long key = fz.Int(0, 5);
+            long at = seen.First(key, now);
+            first[key] = first.TryGetValue(key, out long had) ? Math.Min(had, now) : now;
+            fz.Expect(at == first[key] && at <= now, $"corpse {key} seen at {now}: clock starts at {at}, not {first[key]}");
+        }
+        fz.Expect(seen.Count == first.Count && seen.Count <= SeenDead.Max, "the seen-dead memory lost or grew a corpse");
+
+        // the bones body
+        bool nasty = fz.Chance(0.5);
+        float scale = fz.Chance(0.1) ? fz.Float(-2, 5) : (float)fz.Range(0.8, 1.2);
+        var bind = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+        foreach (var (name, at) in HumanBind)
+        {
+            if (nasty && fz.Chance(0.02)) continue;
+            bind[name] = nasty && fz.Chance(0.02) ? new Vector3(fz.Float(), fz.Float(), fz.Float()) : at * scale;
+        }
+        var parts = new Dictionary<string, BonesPart?>();
+        foreach (var n in BonesBuild.Parts) parts[n] = FuzzPart(fz, nasty);
+        bool finite = !nasty && scale > 0.1f;
+        BonesMeshData? made;
+        string why;
+        try { made = BonesBuild.Build(n => parts[n], bind, out why); }
+        catch (Exception e) { fz.Expect(false, "Build threw " + e.GetType().Name + ": " + e.Message); return; }
+        if (made is null)
+        {
+            fz.Count("rule.bones.refused");
+            fz.Expect(why.Length > 0, "refused without a reason");
+            return;
+        }
+        fz.Count("rule.bones.made");
+        fz.Expect(made.Tris.Count % 3 == 0 && made.Tris.All(i => i >= 0 && i < made.VertexCount), "a triangle index outside the body");
+        fz.Expect(made.N.Count == made.VertexCount && made.Uv.Count == made.VertexCount && made.Bone.Count == made.VertexCount, "uneven vertex data out");
+        fz.Expect(made.Uv.All(u => u.X > 0 && u.X < 1 && u.Y > 0 && u.Y < 1), "a texture coordinate on the body texture's border (outside 0..1)");
+        var known = BonesBuild.Needed.Concat(BonesBuild.Optional).ToHashSet();
+        fz.Expect(made.Bone.All(known.Contains), "a vertex on a bone the recipe does not place");
+        if (!finite || !made.P.All(BonesBuild.Finite)) return;
+        fz.Expect(made.N.All(BonesBuild.Finite), "a non-finite normal from finite props");
+        var handles = BonesBuild.Needed.Concat(BonesBuild.Optional).Select((n, i) => (n, i)).ToDictionary(x => x.n, x => x.i);
+        if (made.Tris.Count == 0) return;
+        var bytes = BonesMeshWriter.Write(made, "pza_bones", "male_skeleton.skeleton", n => handles.TryGetValue(n, out int h) ? h : null);
+        var mesh = Meitou.Data.Ogre.OgreMeshReader.Read(bytes);
+        var sub = mesh.SubMeshes[0];
+        var back = sub.VertexData!.ReadPositions()!;
+        fz.Expect(back.Length == made.VertexCount && back.Zip(made.P).All(x => x.First == x.Second) && sub.Indices.Indices.Length == made.Tris.Count
+                  && sub.BoneAssignments.Count == made.VertexCount && mesh.SkeletonName == "male_skeleton.skeleton",
+            "the written file does not read back as written");
+
+        // Bind on random hierarchies (cycles, self parents, unknown parents)
+        var bones = new List<(string, int, int, Vector3, Quaternion)>();
+        for (int i = fz.Int(0, 12); i > 0; i--)
+            bones.Add(("b" + i, i, fz.Int(-1, 13), new Vector3(fz.Float(), fz.Float(), fz.Float()), new Quaternion(fz.Float(), fz.Float(), fz.Float(), fz.Float())));
+        try { BonesBuild.Bind(bones); }
+        catch (Exception e) { fz.Expect(false, "Bind threw " + e.GetType().Name); }
+    }
+
+    static void RemainsTarget(PzaFuzz fz)
+    {
+        var book = new RemainsBook<object>();
+        float hours = fz.Chance(0.1) ? fz.Float() : fz.Chance(0.1) ? 0 : (float)fz.Range(0, 13);
+        float held = RemainsRules.ClampHours(hours);
+        double ts = fz.Chance(0.05) ? fz.Double() : 1 / 30.0;
+        long tick = fz.Int(0, 100_000);
+        var ages = new Dictionary<long, double>();
+        var removed = new HashSet<long>();
+        var unloaded = new HashSet<long>();
+        var madeAt = new Dictionary<long, long>();
+        for (int step = fz.Int(1, 60); step > 0; step--)
+        {
+            tick += fz.Chance(0.05) ? -fz.Int(0, 50) : fz.Int(0, (int)(BonesPreset.SecondsPerGameHour * 4 / 0.0333));
+            var seen = new HashSet<long>();
+            for (int n = fz.Int(0, 12); n > 0; n--)
+            {
+                long key = fz.Int(0, 40);
+                if (removed.Contains(key) && fz.Chance(0.95)) continue;
+                double age = fz.Chance(0.4) ? fz.Range(11.5, 12.1) : fz.Range(0, 12);
+                if (fz.Chance(0.02)) age = double.NaN;
+                ages[key] = age;
+                book.Seen(key, key, age);
+                seen.Add(key);
+                removed.Remove(key);
+                madeAt.Remove(key);
+            }
+            foreach (var key in ages.Keys.ToList())
+                if (!seen.Contains(key) && fz.Chance(0.3))
+                {
+                    removed.Add(key);
+                    if (fz.Chance(0.3)) unloaded.Add(key);
+                }
+            int before = book.RemainsCount;
+            var had = book.Active().Select(x => x.Key).ToHashSet();
+            book.Step(tick, ts, hours, seen, (k, _) => removed.Contains((long)k), (k, _) => !unloaded.Contains((long)k));
+            fz.Expect(book.RemainsCount <= RemainsPreset.MaxRemains && book.TrackedCount <= RemainsPreset.MaxTracked, $"{book.RemainsCount} remains, {book.TrackedCount} watched");
+            fz.Expect(held > 0 || (book.RemainsCount == 0 && book.TrackedCount == 0), "remains kept with the setting at 0");
+            foreach (var (key, _) in book.Active())
+            {
+                if (!had.Contains(key))
+                {
+                    fz.Count("rule.remains.made");
+                    madeAt[key] = tick;
+                    fz.Expect(ages[key] >= 11.95 && removed.Contains(key), $"remains of corpse {key} (age {ages[key]}, removed {removed.Contains(key)}) that did not decay");
+                }
+                fz.Expect(!seen.Contains(key), "remains of a corpse drawn this frame");
+                fz.Expect(!unloaded.Contains(key), "remains kept in an unloaded area");
+                if (madeAt.TryGetValue(key, out long start))
+                    fz.Expect(tick >= start && (tick - start) * ts / (1200.0 / 11) < held, $"remains of corpse {key} past their {held} hours (or the clock ran back)");
+            }
+            foreach (long key in had.Where(k => !book.Active().Any(x => x.Key == k)))
+                fz.Count(unloaded.Contains(key) ? "rule.remains.unloaded" : "rule.remains.ended");
+        }
     }
 }

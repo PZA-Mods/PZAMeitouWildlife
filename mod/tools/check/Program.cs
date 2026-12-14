@@ -38,8 +38,96 @@ static class P
         Shots();
         Sounds(dir);
         Flight();
+        Skeletons(dir, a.Length > 1 ? a[1] : @"C:\Program Files (x86)\Steam\steamapps\common\Kenshi");
         Console.WriteLine(s_bad == 0 ? "RESULT: PASS" : $"RESULT: FAIL ({s_bad})");
         return s_bad == 0 ? 0 : 1;
+    }
+
+    /// <summary>Skeletons (prototype 2026-12-05): the rules, the patch, the look copy and the bones body made from the real install's props.</summary>
+    static void Skeletons(string dir, string kenshi)
+    {
+        Console.WriteLine("== skeletons");
+        Expect(BonesCore.Body(@".\data\character\meshes\human\human_male.mesh", false, false) == BonesBody.Male
+               && BonesCore.Body("bone_female.mesh", false, false) == BonesBody.Female && BonesCore.Body("BONE_MALE.MESH", false, false) == BonesBody.Male
+               && BonesCore.Body("Stick_person.mesh", false, false) == BonesBody.None && BonesCore.Body("Fishman.mesh", false, false) == BonesBody.None
+               && BonesCore.Body("human_male.mesh", true, false) == BonesBody.None && BonesCore.Body("human_male.mesh", false, true) == BonesBody.None
+               && BonesCore.Body(null, false, false) == BonesBody.None, "bodies: human and Shek turn; Hive, Fishmen, robots, animals never");
+        double tick = 1 / 30.0;
+        long hours8 = (long)Math.Ceiling(8 * BonesPreset.SecondsPerGameHour / tick);
+        Expect(BonesPreset.SecondsPerGameHour == Meitou.Simulation.World.SecondsPerGameHour, "the game hour is the game's own (World.SecondsPerGameHour)");
+        Expect(!BonesCore.Turned(BonesCore.AgeHours(hours8 - 30, 0, tick), 8) && BonesCore.Turned(BonesCore.AgeHours(hours8, 0, tick), 8)
+               && !BonesCore.Turned(BonesCore.AgeHours(hours8 * 2, -1, tick), 8) && !BonesCore.Turned(BonesCore.AgeHours(5, 10, tick), 1)
+               && BonesCore.ClampHours(40) == 11 && BonesCore.ClampHours(0) == 1 && BonesCore.ClampHours(float.NaN) == 8,
+            "clock: bones at the setting's hour, never for the living, never before death, the setting held in 1..11");
+        string help = ConsoleCommands.Run([], "x"), status = ConsoleCommands.Run(["STATUS"], "9.9");
+        Expect(help.Contains("wildlife status") && ConsoleCommands.Run(["reset", "--yes"], "x") == help
+               && status.Contains("9.9") && status.Split('\n').Length == 4,
+            "console: help (also for anything else) and status; " + status.Replace("\n", " | "));
+        var deadClock = new SeenDead();
+        Expect(deadClock.First(1, 100) == 100 && deadClock.First(1, 500) == 100 && deadClock.First(2, 500) == 500 && deadClock.First(1, 40) == 40 && deadClock.First(1, 900) == 40,
+            "joined game: a corpse's clock starts when it is first seen dead, and starts again only if the server's tick goes back");
+        string joined = JoinedGame.Resolve();
+        bool replicas = typeof(Meitou.Game.Host.WorldSession).Assembly.GetType("Meitou.Game.Host.ClientSession") is not null;
+        Expect(JoinedGame.Supported == replicas && JoinedGame.View(null) is null && JoinedGame.View(new object()) is null, joined);
+        Expect(BonesLook.Resolve() is null, "the skeleton patch's members resolve: " + (BonesLook.Resolve() ?? "all"));
+        var patched = HarmonyLib.Harmony.GetAllPatchedMethods().Select(x => x.DeclaringType?.Name + "." + x.Name).ToList();
+        Expect(patched.Contains("HiddenHatLooks.WorldLook"), "HiddenHatLooks.WorldLook is patched");
+        // GameHost's own up to Meitou 0.26.3-nightly.20261205, the character feed's (host.Characters) since the nightly .2
+        Expect(patched.Contains("GameHost.FillDrawList") || patched.Contains("CharacterFeed.FillDrawList"), "FillDrawList (GameHost's or the character feed's) is patched (the remains)");
+        Expect(RemainsRules.ClampHours(40) == 12 && RemainsRules.ClampHours(-3) == 0 && RemainsRules.ClampHours(float.NaN) == 12
+               && RemainsRules.Decayed(12) && RemainsRules.Decayed(11.96) && !RemainsRules.Decayed(11.5) && !RemainsRules.Decayed(double.NaN)
+               && !RemainsRules.Expired(1000, 0, 1 / 30.0, 12) && RemainsRules.Expired((long)Math.Ceiling(12 * BonesPreset.SecondsPerGameHour * 30), 0, 1 / 30.0, 12)
+               && RemainsRules.Expired(10, 0, 1 / 30.0, 0) && RemainsRules.Expired(5, 10, 1 / 30.0, 12),
+            "remains rules: 0..12 hours, decayed at the 12-hour rule, over after the hours, never when the clock ran back");
+        {
+            var book = new RemainsBook<string>();
+            var seen = new HashSet<long> { 1, 2, 3 };
+            book.Seen(1, "old", 12); book.Seen(2, "young", 5); book.Seen(3, "stays", 12);
+            seen.Remove(1); seen.Remove(2);
+            book.Step(100, 1 / 30.0, 12, seen, (k, _) => k != 3, (_, _) => true);
+            var got = book.Active().Select(x => x.Payload).ToList();
+            Expect(got.SequenceEqual(["old"]) && book.TrackedCount == 1, "remains book: the corpse the game removed at 12 hours leaves remains, one removed younger (an area unloading) none, one still in the world stays watched");
+            book.Step(100 + (long)(13 * BonesPreset.SecondsPerGameHour * 30), 1 / 30.0, 12, seen, (_, _) => false, (_, _) => true);
+            Expect(book.RemainsCount == 0, "remains book: the remains end after the hours");
+        }
+        var type = typeof(Meitou.Data.Characters.CharacterAppearance);
+        var look = (Meitou.Data.Characters.CharacterAppearance)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        foreach (var f in type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            if (!f.FieldType.IsValueType && f.FieldType != typeof(string) && f.FieldType.GetConstructor(Type.EmptyTypes) is { } ctor) f.SetValue(look, ctor.Invoke(null));
+        var bones = BonesLook.Copy(look, @"C:\x\pza_bones_male_r1.mesh");
+        Expect(bones.BodyMesh == @"C:\x\pza_bones_male_r1.mesh" && bones.BodyTexture == BonesPreset.Texture && bones.Head is null && bones.Parts.Count == 0
+               && !ReferenceEquals(bones.Parts, look.Parts) && !ReferenceEquals(bones.PoseWeights, look.PoseWeights) && look.BodyMesh != bones.BodyMesh,
+            "the bones look: bones mesh and texture, no head, its own empty part list, the original untouched");
+        string data = Path.Combine(kenshi, "data");
+        if (!Directory.Exists(Path.Combine(data, "newland")))
+        {
+            if (Environment.GetEnvironmentVariable("PZA_NO_KENSHI") == "1") Console.WriteLine("skip the bones bodies: no Kenshi install here (CI)");
+            else Expect(false, "the game's data is there: " + data);
+            return;
+        }
+        foreach (var (body, skel) in new[] { (BonesBody.Male, "male_skeleton"), (BonesBody.Female, "female_skeleton") })
+        {
+            var made = BonesLook.Build(skel + ".skeleton", n => Path.Combine(data, "newland", "Assets", "Things", BonesBuild.PartFile(n)),
+                Path.Combine(data, "character", "meshes", skel, skel + ".skeleton"), out var handles, out string why);
+            Expect(made is not null, $"{body} bones body made from the install's props" + (made is null ? ": " + why : $": {made.VertexCount} vertices, {made.Tris.Count / 3} triangles"));
+            if (made is null) continue;
+            byte[] bytes = BonesMeshWriter.Write(made, "pza_bones", skel + ".skeleton", n => handles.TryGetValue(n, out int h) ? h : null);
+            var mesh = Meitou.Data.Ogre.OgreMeshReader.Read(bytes);
+            var sub = mesh.SubMeshes.Single();
+            Expect(mesh.SkeletonName == skel + ".skeleton" && sub.VertexData!.VertexCount == made.VertexCount && sub.Indices.Indices.Length == made.Tris.Count
+                   && sub.BoneAssignments.Count == made.VertexCount && sub.BoneAssignments.All(b => b.Weight == 1f),
+                $"{body}: Meitou's reader takes the written file: skeleton link, {made.VertexCount} vertices, every vertex on one bone");
+            var model = Meitou.Game.Rendering.Frame.Model.Build(mesh, handles.Count, gameBinormals: true);
+            Expect(model is not null, $"{body}: Meitou's Model.Build takes it as a skinned body");
+            float minY = made.P.Min(p => p.Y), maxY = made.P.Max(p => p.Y);
+            Expect(minY > -1 && minY < 1.5f && maxY > 16 && maxY < 21.5f && made.Uv.All(u => u.X > 0 && u.X < 1 && u.Y > 0 && u.Y < 1),
+                $"{body}: stands from the feet ({minY:0.00}) to the top of the skull ({maxY:0.00}), every texture coordinate inside 0..1 (the body's border)");
+            var used = made.Bone.Distinct().ToList();
+            Expect(used.All(handles.ContainsKey) && used.Count >= 20, $"{body}: on {used.Count} of the skeleton's bones, all of them real");
+            string outDir = Path.Combine(dir, "..", "check-bones");
+            Directory.CreateDirectory(outDir);
+            File.WriteAllBytes(Path.Combine(outDir, BonesCore.FileName(body)), bytes);
+        }
     }
 
     static void Expect(bool ok, string what)
@@ -84,7 +172,7 @@ static class P
         try
         {
             var g = (Meitou.Modding.ModSettingsGroup)ctor.Invoke(new object[] { m.Id, "PZAWildlife", s });
-            Expect(g.Settings.Count == 9, "ModSettingsGroup accepts the settings: " + string.Join(", ", g.Settings.Select(x => $"{x.Key}={x.Text}")));
+            Expect(g.Settings.Count == 12, "ModSettingsGroup accepts the settings: " + string.Join(", ", g.Settings.Select(x => $"{x.Key}={x.Text}")));
             g.Settings.First(x => x.Key == "Carrion").Set(false);
             Expect(!Driver.On, "the page's switch turns the rules off (Driver.On)");
             g.Settings.First(x => x.Key == "Carrion").Set(true);

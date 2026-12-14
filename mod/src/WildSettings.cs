@@ -99,6 +99,50 @@ public sealed class WildSettings
         }
     }
 
+    bool _skeletons;
+
+    /// <summary>Corpses still lying in the loaded world turn to bare bones some game hours after death (drawing only; off by default).</summary>
+    [Setting(Strings.En.BonesLabel, Hint = Strings.En.BonesHint)]
+    public bool Skeletons
+    {
+        get => _skeletons;
+        set
+        {
+            _skeletons = value;
+            BonesLook.On = value;
+        }
+    }
+
+    float _bonesHours = BonesPreset.DefaultHours;
+
+    /// <summary>Game hours from death to bones (1 to 11; the game takes a corpse away at 12).</summary>
+    [Setting(Strings.En.BonesHoursLabel, Hint = Strings.En.BonesHoursHint, Min = BonesPreset.MinHours, Max = BonesPreset.MaxHours, Step = 1,
+        VisibleWhen = nameof(Skeletons))]
+    public float BonesHours
+    {
+        get => _bonesHours;
+        set
+        {
+            _bonesHours = BonesCore.ClampHours(value);
+            BonesLook.Hours = _bonesHours;
+        }
+    }
+
+    float _remainsHours = RemainsPreset.DefaultHours;
+
+    /// <summary>Game hours the bones stay where the body lay after the game removes the body (0 = they go with it; 12 at most).</summary>
+    [Setting(Strings.En.RemainsLabel, Hint = Strings.En.RemainsHint, Min = RemainsPreset.MinHours, Max = RemainsPreset.MaxHours, Step = 1,
+        VisibleWhen = nameof(Skeletons))]
+    public float RemainsHours
+    {
+        get => _remainsHours;
+        set
+        {
+            _remainsHours = RemainsRules.ClampHours(value);
+            BonesLook.RemainsHours = _remainsHours;
+        }
+    }
+
     /// <summary>auto = the game's language.</summary>
     [Setting(Strings.En.LangLabel, Hint = Strings.En.LangHint, Options = ["auto", "en", "ru", "zh", "ja"])]
     public string Language { get; set; } = "auto";

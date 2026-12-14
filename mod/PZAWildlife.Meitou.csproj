@@ -15,7 +15,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.16.0</Version>
+    <Version>0.16.3</Version>
     
     <Authors>PZA</Authors>
     <Company>PZA</Company>
@@ -61,6 +61,7 @@
     <None Include="meitou.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- PZA's Meitou UI: only its string table (PzaStrings), compiled in from source -->
     <Compile Include="..\..\PZAMeitouUi\src\PzaStrings.cs" Link="PzaMeitouUi\%(Filename)%(Extension)" />
+    <Compile Include="..\..\PZAMeitouUi\src\PzaHostShape.cs" Link="PzaMeitouUi\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="CheckMeitouDir" BeforeTargets="ResolveAssemblyReferences">

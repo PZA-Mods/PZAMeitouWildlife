@@ -66,8 +66,11 @@ public static class Access
             s_host = AccessTools.GetDeclaredFields(birds).FirstOrDefault(f => f.FieldType.FullName == "Meitou.Game.GameHost");
             if (s_host is null) missing.Add("Birds' GameHost field");
             else s_session = NeedField(s_host.FieldType, "Session", missing);
-            if (s_session is not null && s_session.FieldType != typeof(WorldSession)) missing.Add("field GameHost.Session (WorldSession)");
+            // a WorldSession field to Meitou 0.27.1-nightly.20261211.2, a ClientSession field (WorldSession's base) after; Session() reads it
+            // `as WorldSession`, so a joined server's replica answers null
+            if (s_session is not null && !s_session.FieldType.IsAssignableFrom(typeof(WorldSession))) missing.Add("field GameHost.Session (WorldSession)");
         }
+        JoinedLine = JoinedGame.Resolve();
         ResolveFold();
         ResolveFireflies();
         return missing;
@@ -168,7 +171,11 @@ public static class Access
     public static bool HasAttractor(object bird) => s_attractor.GetValue(bird) is not null;
 
     // ---- the host (host thread)
-    public static WorldSession? Session(object birdsHost) => s_host?.GetValue(birdsHost) is { } host ? s_session.GetValue(host) as WorldSession : null;
+    /// <summary>What GameHost.Session holds: the world's own session, a joined game's replica (Meitou 0.27.1 nightlies), or null.</summary>
+    public static object? RawSession(object birdsHost) => s_host?.GetValue(birdsHost) is { } host ? s_session.GetValue(host) : null;
+
+    /// <summary>What <see cref="JoinedGame.Resolve"/> found, for the log.</summary>
+    public static string JoinedLine = "";
 
     static FieldInfo? s_playerField, s_bannerField, s_biomeNameField;
     static PropertyInfo? s_bannerProp, s_regionAtProp;
@@ -176,7 +183,7 @@ public static class Access
 
     /// <summary>Current biome name under the camera pivot (queries BiomeBanner.RegionAt directly so loading inside a biome works immediately,
     /// falling back to BiomeBanner._biomeName if RegionAt is unavailable).</summary>
-    public static string? BiomeName(object birdsHost, WorldSession session)
+    public static string? BiomeName(object birdsHost, Vector3 pivot)
     {
         if (s_host?.GetValue(birdsHost) is not { } host) return null;
         if (!s_biomeResolved)
@@ -206,7 +213,6 @@ public static class Access
         // Primary path: query RegionAt(pivot.X, pivot.Z) so Swamp is detected on frame 1 even when loading a save inside it.
         if (s_regionAtProp?.GetValue(banner) is Func<float, float, (string Id, string Name)?> regionAt)
         {
-            var pivot = session.Camera.Current.Target;
             if (WildCore.Finite(pivot) && regionAt(pivot.X, pivot.Z) is { } here) return here.Name;
         }
         return s_biomeNameField?.GetValue(banner) as string;
