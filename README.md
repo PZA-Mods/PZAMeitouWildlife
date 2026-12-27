@@ -1,5 +1,7 @@
 # PZA's Wildlife for Meitou
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V1V52D7I3O)
+
 > **Version 0.16.3** (2026-12-13) · beta · code mod for [Meitou](https://github.com/VlcekM/MeitouClient) `>=0.20.1`
 > (checked up to 0.26.3) · author: PZA · GPLv3
 > 0.16.3: corpses can turn to skeletons (Settings > Mods, off by default), and the bones stay after the body is gone. Works in multiplayer.
