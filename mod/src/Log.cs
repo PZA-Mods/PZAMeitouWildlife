@@ -12,9 +12,12 @@ public static class Counters
     static readonly Dictionary<string, long> s_counts = new(StringComparer.Ordinal);
     static readonly Dictionary<string, long> s_reported = new(StringComparer.Ordinal);
 
-    public static void Add(string rule)
+    public static void Add(string rule) => Add(rule, 1);
+
+    public static void Add(string rule, long delta)
     {
-        lock (s_lock) s_counts[rule] = s_counts.GetValueOrDefault(rule) + 1;
+        if (delta == 0) return;
+        lock (s_lock) s_counts[rule] = s_counts.GetValueOrDefault(rule) + delta;
     }
 
     public static long Get(string rule)
