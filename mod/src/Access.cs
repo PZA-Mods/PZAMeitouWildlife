@@ -245,6 +245,9 @@ public static class Access
         return s_rainField?.GetValue(surfaces) is float r && float.IsFinite(r) ? r : 0f;
     }
 
+    static object? s_cachedTerrain;
+    static Func<float, float, float>? s_cachedHeightAt;
+
     /// <summary>Terrain height query from GameHost.Gpu.Terrain.HeightAt, so fireflies work even without bird flocks.</summary>
     public static Func<float, float, float>? TerrainHeight(object birdsHost)
     {
@@ -252,7 +255,14 @@ public static class Access
         ResolveEnv(host.GetType());
         if (s_gpuField?.GetValue(host) is not { } gpu) return null;
         if (s_terrainField?.GetValue(gpu) is not { } terrain || s_heightAtMethod is null) return null;
-        try { return s_heightAtMethod.CreateDelegate<Func<float, float, float>>(terrain); }
+        if (ReferenceEquals(terrain, s_cachedTerrain) && s_cachedHeightAt is not null) return s_cachedHeightAt;
+        try
+        {
+            var bound = s_heightAtMethod.CreateDelegate<Func<float, float, float>>(terrain);
+            s_cachedTerrain = terrain;
+            s_cachedHeightAt = bound;
+            return bound;
+        }
         catch { return null; }
     }
 }

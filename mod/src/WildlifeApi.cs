@@ -19,6 +19,7 @@ public static class WildlifeApi
 
     static volatile (long Id, Vector3 Position, Vector3 Velocity)[] s_birds = [];
     static readonly object s_lock = new();
+    static readonly List<(Vector3 At, float Radius)> s_emptyHits = [];
     static readonly List<(Vector3 At, float Radius)> s_hits = [];
     static readonly List<(long Id, Vector3 At)> s_downed = [];
     static volatile bool s_on = true;
@@ -93,6 +94,7 @@ public static class WildlifeApi
     {
         lock (s_lock)
         {
+            if (s_hits.Count == 0) return s_emptyHits;
             var taken = new List<(Vector3, float)>(s_hits);
             s_hits.Clear();
             return taken;

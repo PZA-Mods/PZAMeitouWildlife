@@ -20,6 +20,8 @@ public static class Driver
     public static readonly FireflyCore Fireflies = new() { Count = Counters.Add, WaterLevel = global::Meitou.Data.World.WorldWater.Height };
     public static readonly FrogCore Frogs = new() { Count = Counters.Add, WaterLevel = global::Meitou.Data.World.WorldWater.Height };
     /// <summary>The conscious living characters within 100 m of the camera pivot (what scares the frogs), taken on the host thread.</summary>
+    static readonly List<Vector3>[] s_peopleBuffers = [[], []];
+    static int s_peopleSlot;
     static volatile List<Vector3> s_people = [];
     static long s_lastFrogNote;
     /// <summary>Froxlotls at the Swamp's water edges (FroxCore; drawn by FroxMesh).</summary>
@@ -85,7 +87,10 @@ public static class Driver
             WildCore.Finite(pivot) ? pivot : prev.Focus,
             terrain ?? prev.Ground);
         var snapshot = view.Snapshot;
-        var people = new List<Vector3>();
+        // Ping-pong two reusable lists so Feed allocates nothing per tick while keeping the swapped reference intact for readers.
+        var people = s_peopleBuffers[s_peopleSlot];
+        s_peopleSlot ^= 1;
+        people.Clear();
         var at = s_env.Focus;
         if (WildCore.Finite(at))
             foreach (var c in snapshot.Characters)
@@ -261,7 +266,7 @@ public static class Driver
                 }
             }
         }
-        WildlifeApi.Publish([.. s_copy]);
+        WildlifeApi.Publish(s_copy.Count == 0 ? [] : [.. s_copy]);
     }
 
     /// <summary>Where a shot bird goes back to the game once it has lain its time: out of sight, 400 m beyond it from the eye and high up.</summary>
