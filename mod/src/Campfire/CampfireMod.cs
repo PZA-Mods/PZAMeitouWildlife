@@ -47,22 +47,19 @@ public sealed class CampfireMod : IMod, IModDataPhase
     /// </summary>
     public void EditLateData(ModDataContext context)
     {
-        string? useNodeRecord = null;
-        foreach (var rec in context.Data.OfType(FcsRecordType.Building))
-        {
-            if (rec.GetBool("is node") && rec.GetInt("node type", -1) == 4)
-            {
-                useNodeRecord = rec.StringId;
-                break;
-            }
-        }
+        string? useNodeRecord = CampfireMath.PickUseNodeId(
+            context.Data.OfType(FcsRecordType.Building)
+                .Where(static rec => rec.GetBool("is node") && rec.GetInt("node type", -1) == 4)
+                .Select(static rec => rec.StringId));
         if (useNodeRecord is null) return;
 
-        foreach (var rec in context.Data.OfType(FcsRecordType.Building))
-        {
-            if (rec.GetBool("is node")) continue;
-            if (!CampfireMath.IsCampfireBuilding(rec.Name, rec.StringId)) continue;
+        var campfires = context.Data.OfType(FcsRecordType.Building)
+            .Where(static rec => !rec.GetBool("is node") && CampfireMath.IsCampfireBuilding(rec.Name, rec.StringId))
+            .OrderBy(static rec => rec.StringId, StringComparer.Ordinal)
+            .ToList();
 
+        foreach (var rec in campfires)
+        {
             var edit = context.Edit(rec.StringId);
             int curMax = rec.GetInt("max operators", 1);
             if (curMax < RadialSeatCount)

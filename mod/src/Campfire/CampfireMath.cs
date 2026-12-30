@@ -87,6 +87,22 @@ public static class CampfireMath
         return false;
     }
 
+    /// <summary>
+    /// Picks a deterministic NODE_USE building record id (smallest under <see cref="StringComparer.Ordinal"/>)
+    /// regardless of the enumeration order of <paramref name="candidateIds"/>.
+    /// </summary>
+    public static string? PickUseNodeId(IEnumerable<string> candidateIds)
+    {
+        string? best = null;
+        foreach (var id in candidateIds)
+        {
+            if (string.IsNullOrEmpty(id)) continue;
+            if (best is null || string.CompareOrdinal(id, best) < 0)
+                best = id;
+        }
+        return best;
+    }
+
     /// <summary>True when it's dusk/night (18:00–06:59), raining, or cozy mode is allowed all day.</summary>
     public static bool IsCozyTime(int hour, bool raining, bool nightAndRainOnly)
     {
