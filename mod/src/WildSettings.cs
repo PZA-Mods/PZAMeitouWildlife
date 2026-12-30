@@ -113,6 +113,20 @@ public sealed class WildSettings
         }
     }
 
+    bool _decay;
+
+    /// <summary>Dead Hivers dry out and shrivel, dead Skeletons (the robots) rust, in four steps over the 12 game hours a corpse lies (drawing only; off by default).</summary>
+    [Setting(Strings.En.DecayLabel, Hint = Strings.En.DecayHint)]
+    public bool HiveRobotDecay
+    {
+        get => _decay;
+        set
+        {
+            _decay = value;
+            DecayLook.On = value;
+        }
+    }
+
     float _bonesHours = BonesPreset.DefaultHours;
 
     /// <summary>Game hours from death to bones (1 to 11; the game takes a corpse away at 12).</summary>
@@ -141,6 +155,118 @@ public sealed class WildSettings
             _remainsHours = RemainsRules.ClampHours(value);
             BonesLook.RemainsHours = _remainsHours;
         }
+    }
+
+    /// <summary>Worn clothes and armour gather dust, grime and sun fade (mod/src/Weathered; the wear is kept in the save).</summary>
+    [Setting(Strings.En.WeatheredLabel, Hint = Strings.En.WeatheredHint)]
+    public bool WeatheredGear
+    {
+        get => PZA.Weathered.Meitou.WeatheredMod.Settings.On;
+        set => PZA.Weathered.Meitou.WeatheredMod.Settings.On = value;
+    }
+
+    /// <summary>One of the ready-made looks (WearCore.Preset).</summary>
+    [Setting(Strings.En.WearLookLabel, Hint = Strings.En.WearLookHint, Options = ["Light Dust", "Road-Worn", "Wasteland"], VisibleWhen = nameof(WeatheredGear))]
+    public string WeatheredLook
+    {
+        get => PZA.Weathered.Meitou.WeatheredMod.Settings.Look;
+        set => PZA.Weathered.Meitou.WeatheredMod.Settings.Look = value;
+    }
+
+    /// <summary>A steady travel-worn look for the people near the camera.</summary>
+    [Setting(Strings.En.WearNpcsLabel, Hint = Strings.En.WearNpcsHint, VisibleWhen = nameof(WeatheredGear))]
+    public bool WeatheredNpcs
+    {
+        get => PZA.Weathered.Meitou.WeatheredMod.Settings.Npcs;
+        set => PZA.Weathered.Meitou.WeatheredMod.Settings.Npcs = value;
+    }
+
+    // ---- Skies & Weather (mod/src/Skies; StormSea stays in Natural Disasters) ----
+
+    [Setting(PZA.Skies.Meitou.Strings.En.OnLabel, Hint = PZA.Skies.Meitou.Strings.En.OnHint, SubGroup = "Storms and sky")]
+    public bool Lightning
+    {
+        get => PZA.Skies.Meitou.Driver.Settings.Lightning;
+        set => PZA.Skies.Meitou.Driver.Settings.Lightning = value;
+    }
+
+    [Setting(PZA.Skies.Meitou.Strings.En.ThunderLabel, Hint = PZA.Skies.Meitou.Strings.En.ThunderHint, VisibleWhen = nameof(Lightning), SubGroup = "Storms and sky")]
+    public bool Thunder
+    {
+        get => PZA.Skies.Meitou.Driver.Settings.Thunder;
+        set => PZA.Skies.Meitou.Driver.Settings.Thunder = value;
+    }
+
+    [Setting(PZA.Skies.Meitou.Strings.En.LookLabel, Hint = PZA.Skies.Meitou.Strings.En.LookHint, VisibleWhen = nameof(Lightning), SubGroup = "Storms and sky")]
+    public PZA.Skies.Meitou.StormPreset StormLook
+    {
+        get => PZA.Skies.Meitou.Driver.Settings.Look;
+        set => PZA.Skies.Meitou.Driver.Settings.Look = value;
+    }
+
+    [Setting(PZA.Skies.Meitou.Strings.En.AtmoLabel, Hint = PZA.Skies.Meitou.Strings.En.AtmoHint, SubGroup = "Storms and sky")]
+    public PZA.Skies.Meitou.AtmoLook Atmosphere
+    {
+        get => PZA.Skies.Meitou.Driver.Settings.Atmosphere;
+        set => PZA.Skies.Meitou.Driver.Settings.Atmosphere = value;
+    }
+
+    [Setting(PZA.Skies.Meitou.Strings.En.AtmoStrengthLabel, Hint = PZA.Skies.Meitou.Strings.En.AtmoStrengthHint, Min = 0, Max = 1, Step = 0.05, SubGroup = "Storms and sky")]
+    public float AtmosphereStrength
+    {
+        get => PZA.Skies.Meitou.Driver.Settings.AtmosphereStrength;
+        set => PZA.Skies.Meitou.Driver.Settings.AtmosphereStrength = value;
+    }
+
+    // ---- Campfire & Rest Rituals (mod/src/Campfire) ----
+
+    [Setting("Campfire & Rest Rituals", Hint = "Master toggle for PZA's Campfire & Rest Rituals.", SubGroup = "Campfire")]
+    public bool CampfireEnabled
+    {
+        get => PZA.Campfire.Meitou.CampfireMod.Settings.Enabled;
+        set => PZA.Campfire.Meitou.CampfireMod.Settings.Enabled = value;
+    }
+
+    [Setting("Night & Rain Focus", Hint = "Apply firelight glow and banter mainly at dusk/night (18:00-06:59) or in rain. Turn off for all-day campfires.", VisibleWhen = nameof(CampfireEnabled), SubGroup = "Campfire")]
+    public bool CampfireNightAndRainOnly
+    {
+        get => PZA.Campfire.Meitou.CampfireMod.Settings.NightAndRainOnly;
+        set => PZA.Campfire.Meitou.CampfireMod.Settings.NightAndRainOnly = value;
+    }
+
+    [Setting("Warm Firelight Glow", Hint = "Cast a soft, flickering amber firelight rim onto characters resting near a campfire.", VisibleWhen = nameof(CampfireEnabled), SubGroup = "Campfire")]
+    public bool CampfireFirelightGlow
+    {
+        get => PZA.Campfire.Meitou.CampfireMod.Settings.WarmFirelightGlow;
+        set => PZA.Campfire.Meitou.CampfireMod.Settings.WarmFirelightGlow = value;
+    }
+
+    [Setting("Procedural Warming Pose", Hint = "Subtle breathing, warm sway, and gentle head glances toward the fire via IPoseModifier.", VisibleWhen = nameof(CampfireEnabled), SubGroup = "Campfire")]
+    public bool CampfireWarmingPose
+    {
+        get => PZA.Campfire.Meitou.CampfireMod.Settings.ProceduralCampfirePose;
+        set => PZA.Campfire.Meitou.CampfireMod.Settings.ProceduralCampfirePose = value;
+    }
+
+    [Setting("Gentle Warmth Recovery", Hint = "Resting by a campfire slowly eases blood loss and builds a cozy Warmed state.", VisibleWhen = nameof(CampfireEnabled), SubGroup = "Campfire")]
+    public bool CampfireWarmthRecovery
+    {
+        get => PZA.Campfire.Meitou.CampfireMod.Settings.WarmthRecoveryBuff;
+        set => PZA.Campfire.Meitou.CampfireMod.Settings.WarmthRecoveryBuff = value;
+    }
+
+    [Setting("Campfire Banter", Hint = "Occasional short wasteland remarks when squadmates gather around a campfire.", VisibleWhen = nameof(CampfireEnabled), SubGroup = "Campfire")]
+    public bool CampfireBanter
+    {
+        get => PZA.Campfire.Meitou.CampfireMod.Settings.CampfireBanter;
+        set => PZA.Campfire.Meitou.CampfireMod.Settings.CampfireBanter = value;
+    }
+
+    [Setting("Include Friendly NPCs", Hint = "Also apply campfire poses and firelight glow to non-hostile NPCs idling near campfires.", VisibleWhen = nameof(CampfireEnabled), SubGroup = "Campfire")]
+    public bool CampfireIncludeFriendlyNpcs
+    {
+        get => PZA.Campfire.Meitou.CampfireMod.Settings.IncludeFriendlyNpcs;
+        set => PZA.Campfire.Meitou.CampfireMod.Settings.IncludeFriendlyNpcs = value;
     }
 
     /// <summary>auto = the game's language.</summary>

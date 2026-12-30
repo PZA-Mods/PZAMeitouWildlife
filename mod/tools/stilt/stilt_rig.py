@@ -1,18 +1,15 @@
 # PZA's Wildlife for Meitou: the Mire Stilt's rig. Author: PZA. Licence: GPLv3 or later.
 # Mire Stilt: two Meshy meshes (the user's own, Meshy Pro) on Mesh2Motion's CC0 bird rig plus three neck bones (PZA).
 #   flight mesh (mire_stilt_v1.glb): bound to the bird's glide pose, plays take-off / flap / glide / land
-#   standing mesh (mire_stilt_standing_v1.glb): bound to the bird's idle pose, plays idle, a slowed high-step wade, the hunting stance,
-#   the stab and the swallow; the two swap inside take-off and landing. Both scaled to 2.1 m standing (the user's pick).
-#   python stilt_rig.py <meshy mire_stilt folder> <m2m bird plain folder> <out dir> [flight,landing,wade,fishing]   previews (GIFs)
-#   bake_stilt.py imports it (want = none) for the mod's frames. The game meshes (6k faces, decimate_glb.py) carry the weights; the
+#   standing mesh (mire_stilt_standing_v1.glb): bound to the bird's idle pose; the moves are crane.py's; the two swap inside take-off
+#   and landing. Both scaled to 2.1 m standing (the user's pick).
+#   bake_stilt.py and crane.py import it; it reads <meshy mire_stilt folder> <m2m bird plain folder> <out dir> from the command line. The game meshes (6k faces, decimate_glb.py) carry the weights; the
 #   landmarks come from the finer meshes.
 import sys, os, math, numpy as np
 sys.path.insert(0, os.environ.get('PZA_MOTIONLAB', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'PZAKenshiMotionLab')))
 from motionlab import gltf, bake, render, mathx as mx
-from PIL import ImageDraw
 
 SRC, BIRD, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
-want = sys.argv[4].split(',') if len(sys.argv) > 4 else ['flight', 'landing', 'wade', 'fishing']
 STAND_M = 2.1
 bird = gltf.load_glb(os.path.join(BIRD, 'model.glb')); bk = bird.skeleton; bnames = bk.names
 def rot(M):
@@ -254,65 +251,9 @@ print('scale: standing %.2f m/unit, flight %.2f m/unit (head-height fit x%.3f, w
 
 def xrot(a): return mx.q_to_m3(mx.q_axis_angle(np.array([1.0, 0, 0]), a))
 
-def highstep(nd, length, t, slow=0.6, lift=1.45):
-    """The bird's walk, slowed, its leg swings amplified (high wading steps)."""
-    loc = bake.sample_read_clip(bk, nd, (t * slow) % length)
-    rest = bake.sample_read_clip(bk, idle, 0.0)
-    for side in 'LR':
-        for n in (f'UpperLeg_{side}', f'LowerLeg_{side}', f'AnkleLeg_{side}'):
-            i = bk.index(n)
-            qr = mx.m3_to_q(rest[i][:3, :3]); qa = mx.m3_to_q(loc[i][:3, :3])
-            d = mx.q_mul(qa, mx.q_conj(qr)); w = max(-1.0, min(1.0, d[3])); ang = 2 * math.acos(w)
-            if ang > 1e-5:
-                ax = np.array(d[:3]) / math.sin(ang / 2)
-                loc[i][:3, :3] = mx.q_to_m3(mx.q_mul(mx.q_axis_angle(ax, ang * lift), qr))
-    return bk.world(loc)
-
 def yrot(a): return mx.q_to_m3(mx.q_axis_angle(np.array([0, 1.0, 0]), a))
 def zrot(a): return mx.q_to_m3(mx.q_axis_angle(np.array([0, 0, 1.0]), a))
 def sm(x): x = min(1.0, max(0.0, x)); return x * x * (3 - 2 * x)
-def window(t, a, b, c, d):
-    """0 before a, eased up to 1 by b, held, eased down to 0 from c to d."""
-    return sm((t - a) / (b - a)) * (1 - sm((t - c) / (d - c)))
-
-HUNT_LEN = 5.4
-def strike_curve(t):
-    """The stab: a held coil, then a 0.15 s ACCELERATING throw (ease-in, a heron's strike is fastest at the end) with an 8% overshoot,
-    held under the water while the head shakes, then an ease-out lift."""
-    if t < 2.75: return 0.0
-    if t < 2.9: x = (t - 2.75) / 0.15; return x * x
-    if t < 3.0: return 1.0 + 0.08 * math.sin(math.pi * (t - 2.9) / 0.1)
-    if t < 3.35: return 1.0
-    if t < 3.8: x = (t - 3.35) / 0.45; return 1 - (1 - (1 - x) ** 3)
-    return 0.0
-
-def hunt(t):
-    """PZA's fishing set on the idle (seconds from 0), heron-style: lean in, stalk (the head steady, a slow creep forward, a cocked
-    head, small scans), coil back, an accelerating strike with overshoot, a shake under the water, lift, beak up to the sky and gulp,
-    settle. Breathing and a weight shift under it all; the tail and folded wings follow the hips a beat late."""
-    W = bird_world(idle, t % idle_len)
-    w = window(t, 0.0, 1.0, 4.6, 5.3)                        # the stance (S-neck drawn back), in and out without a pop
-    s = strike_curve(t); s_late = strike_curve(t - 0.09)     # the tail answers the strike a beat late
-    creep = window(t, 1.0, 2.4, 2.5, 2.75)                  # the neck eases forward over the water while stalking
-    coil = window(t, 2.45, 2.72, 2.75, 2.9)                 # the anticipation: drawn back further just before the throw
-    scan = math.sin(2 * math.pi * t / 2.3) * 0.14 * window(t, 0.6, 1.2, 2.2, 2.5)
-    cock = 0.16 * window(t, 1.4, 1.8, 2.1, 2.45)             # the head tilted to one side, eyeing the water
-    shake = math.sin(2 * math.pi * 7 * (t - 2.95)) * 0.13 * window(t, 2.95, 3.0, 3.15, 3.4)
-    sky = window(t, 3.8, 4.05, 4.35, 4.7)                    # beak up to swallow
-    gulp = math.sin(2 * math.pi * 4 * (t - 3.9)) * 0.07 * window(t, 3.9, 4.0, 4.3, 4.5)
-    breathe = math.sin(2 * math.pi * t / 2.4)
-    e = {}
-    e['hips'] = xrot(0.55 * s + 0.08 * w + 0.04 * creep) @ zrot(0.03 * math.sin(2 * math.pi * t / 1.9))
-    e['spine_1'] = xrot(0.015 * breathe)
-    e['neck_1'] = xrot(-0.45 * w * (1 - s) + 0.47 * s + 0.12 * creep - 0.14 * coil)
-    e['neck_2'] = xrot(0.35 * w * (1 - s) + 0.10 * s - 0.06 * coil - gulp)
-    e['neck_3'] = xrot(0.25 * w * (1 - s) - 0.15 * s - 0.08 * creep + 0.05 * coil - 0.38 * sky + 1.6 * gulp) @ yrot(scan + shake)
-    e['head'] = xrot(-0.85 * sky) @ zrot(cock)
-    e['tail_1'] = xrot(-0.22 * s_late + 0.02 * breathe) @ yrot(-0.5 * shake)
-    e['mouth_lower'] = xrot(0.28 * window(t, 2.7, 2.8, 3.3, 3.45) + 0.12 * sky)
-    return W, e
-
-
 BIRD_H = float(bk.world_rest()[bk.index('head')][1, 3])       # the bird standing, to its head (bird units)
 HIPS = bk.index('hips')
 def lift(mesh, W, base):
@@ -321,53 +262,3 @@ def lift(mesh, W, base):
     return base + np.array([0, (W[HIPS][1, 3] - IW[HIPS][1, 3]) * k, 0])
 def ground_base(mesh, W):
     P, _ = mesh.skin(mesh.pose(W)); return np.array([0, -P[:, 1].min() / mesh.mpu, 0])
-
-os.makedirs(OUT, exist_ok=True)
-def ground_cam(): return render.Camera(np.array([0, 1.0, 0]), 70, 8, 4.6)
-def gif(frames, out, cam_fn, fps=30):
-    imgs = []
-    for label, mesh, posed in frames:
-        P, N = mesh.skin(posed)
-        img = render.Renderer(mesh.m, cam_fn()).frame(P, N, ground_y=0.0)
-        ImageDraw.Draw(img).text((8, 8), label, fill=(40, 40, 40)); imgs.append(img)
-    render.save_gif(imgs, os.path.join(OUT, out), fps=fps); print('gif', out, len(imgs))
-
-def feet_on_ground(mesh, posed):
-    P, _ = mesh.skin(posed); return np.array([0, -P[:, 1].min() / mesh.mpu, 0])
-
-if 'wade' in want:
-    nd, ln = clip('walk'); fr = []
-    for k in range(int(ln / 0.6 * 30) * 2):
-        posed = stand.pose(highstep(nd, ln, k / 30)); fr.append(('wading walk (slowed, high steps)', stand, stand.pose(highstep(nd, ln, k / 30), root_shift=feet_on_ground(stand, posed))))
-    gif(fr, 'stilt2_wade.gif', ground_cam)
-    P, _ = stand.skin(stand.pose(IW)); print('standing height %.2f m' % (P[:, 1].max() - P[:, 1].min()))
-if 'fishing' in want:
-    fr = []
-    for k in range(int(HUNT_LEN * 30)):
-        W, e = hunt(k / 30); p0 = stand.pose(W, e)
-        fr.append(('hunting stance, stab, swallow', stand, stand.pose(W, e, root_shift=feet_on_ground(stand, p0))))
-    gif(fr, 'stilt2_fishing.gif', lambda: render.Camera(np.array([0, 0.9, 0.3]), 75, 6, 4.2))
-if 'landing' in want or 'flight' in want:
-    land_nd, land_ln = clip('land'); LE = bird_world(land_nd, land_ln * 0.999)
-    BASE = {id(stand): ground_base(stand, IW), id(fly): ground_base(fly, LE)}
-    seq = []
-    if 'flight' in want:
-        to, tl = clip('take-off')
-        for k in range(int(tl * 30)):
-            t = tl * k / int(tl * 30); W = bird_world(to, t)
-            mesh = stand if t < 0.12 * tl else fly           # the swap: the first beat lifts the folded wings, then the flight mesh
-            seq.append(('take-off' + (' (standing mesh)' if mesh is stand else ''), mesh, mesh.pose(W, root_shift=lift(mesh, W, BASE[id(mesh)]))))
-        for c in ['flap', 'flap', 'glide']:
-            nd, ln = clip(c)
-            for k in range(int(ln * 30)):
-                W = bird_world(nd, ln * k / int(ln * 30)); seq.append((c, fly, fly.pose(W, root_shift=lift(fly, W, BASE[id(fly)]) + [0, 0.25, 0])))
-        gif(seq, 'stilt2_flight.gif', lambda: render.Camera(np.array([0, 1.4, 0]), 35, 14, 7.0))
-    if 'landing' in want:
-        seq = []; nd, ln = clip('land'); n = int(ln * 30)
-        for k in range(n):
-            t = ln * k / n; W = bird_world(nd, t)
-            mesh = fly if t < 0.9 * ln else stand           # the swap once the feet are down and the wings mostly folded
-            seq.append(('landing' + (' -> standing mesh' if mesh is stand else ' (flight mesh)'), mesh, mesh.pose(W, root_shift=lift(mesh, W, BASE[id(mesh)]))))
-        for k in range(30):
-            W = bird_world(idle, k / 30); seq.append(('standing', stand, stand.pose(W, root_shift=lift(stand, W, BASE[id(stand)]))))
-        gif(seq, 'stilt2_landing.gif', lambda: render.Camera(np.array([0, 2.6, 0]), 55, 8, 10.5))

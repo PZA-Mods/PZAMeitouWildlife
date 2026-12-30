@@ -1,5 +1,5 @@
 // PZA's Wildlife for Meitou. Author: PZA. Licence: GPLv3 or later.
-// Every user-visible string: English compiled in, Russian / Chinese / Japanese from lang\meitou.<code>.txt (PZA's Meitou UI's PzaStrings: "key =
+// Every user-visible string: English compiled in, Russian / Chinese / Japanese from lang\meitou.<code>.txt (LangTable.cs: "key =
 // text", {1}..{9} placeholders checked against English). Log lines stay English (they are for us). The Settings page's labels are attribute
 // constants and show in English for now, as in PZA's other Meitou mods.
 namespace PZA.Wildlife.Meitou;
@@ -8,6 +8,12 @@ public static class Strings
 {
     public static class En
     {
+        public const string WeatheredLabel = "Weathered gear";
+        public const string WeatheredHint = "Worn clothes and armour slowly gather dust from the ground you walk on, sand in a dust storm, mud in the Swamp, grime from the road and from fights, and fade in the sun. Rain draws streaks and washes the dust off, water washes what it covers and leaves a tide mark, a night in bed eases the grime, a new item is clean. Kept in your save.";
+        public const string WearLookLabel = "Look of the wear";
+        public const string WearLookHint = "Light Dust: gentle and slow, the default. Road-Worn: lived-in. Wasteland: heavy and fast, for long desert treks.";
+        public const string WearNpcsLabel = "Worn gear on others";
+        public const string WearNpcsHint = "People near the camera get a steady travel-worn look by where they stand: desert wanderers dusty, townsfolk nearly clean. Nothing saved for them.";
         public const string CarrionLabel = "Birds at carrion";
         public const string CarrionHint = "Birds come down to corpses, land beside them and peck, and burst up when someone comes within about 20 m. Birds also beat their wings as they fly, land and take off. One ready-made look, nothing to tune.";
         public const string AnimatedLabel = "Animated birds";
@@ -24,6 +30,8 @@ public static class Strings
         public const string FrogsHint = "Frogs sit at the Swamp's water edges, more at night, and leap into the water with a splash when anyone comes within about 7 m. Only drawn, never saved.";
         public const string StiltsLabel = "Mire stilts";
         public const string StiltsHint = "Tall wading birds with leathery wings fly into the Swamp, land in the shallows, wade and hunt: a slow stalk, a fast strike, and now and then a frog or a froxlotl swallowed. More at dusk and dawn; they take off when anyone comes within about 15 m. Only drawn, never saved.";
+        public const string DecayLabel = "Hiver and Skeleton decay";
+        public const string DecayHint = "A dead Hiver dries out and shrivels, a dead Skeleton (the robots) rusts, in four steps over the 12 game hours a corpse lies in the open, in the pose it fell in. Only drawn, never saved: the corpse, its gear and its inventory are the game's, so it can still be looted. Switch it off and the bodies show as before. Off by default.";
         public const string BonesLabel = "Skeletons";
         public const string BonesHint = "A corpse still lying in the loaded world turns to bare bones some game hours after death: the game's own bone props laid in the body's pose. Humans and Shek only (Hive, Skeletons, Fishmen and animals keep their bodies). Worn gear stays drawn on the bones, hanging in the body's pose, and stays in the corpse's inventory, so it can still be looted. Only drawn, never saved: switch it off and the bodies show as before. Off by default.";
         public const string BonesHoursLabel = "Hours until bones";
@@ -53,12 +61,31 @@ public static class Strings
         ("set.frox.hint", En.FroxHint),
         ("set.stilts", En.StiltsLabel),
         ("set.stilts.hint", En.StiltsHint),
+        ("set.decay", En.DecayLabel),
+        ("set.decay.hint", En.DecayHint),
         ("set.bones", En.BonesLabel),
         ("set.bones.hint", En.BonesHint),
         ("set.bones.hours", En.BonesHoursLabel),
         ("set.bones.hours.hint", En.BonesHoursHint),
         ("set.bones.remains", En.RemainsLabel),
         ("set.bones.remains.hint", En.RemainsHint),
+        ("set.weathered", En.WeatheredLabel),
+        ("set.weathered.hint", En.WeatheredHint),
+        ("set.weathered.look", En.WearLookLabel),
+        ("set.weathered.look.hint", En.WearLookHint),
+        ("set.weathered.npcs", En.WearNpcsLabel),
+        ("set.weathered.npcs.hint", En.WearNpcsHint),
+        ("weathered.cmd.summary", "Weathered gear: status and admin commands (weathered help)"),
+        ("weathered.cmd.help", "weathered: worn gear gathers dust, grime and sun fade (part of PZA's Wildlife).\n"
+            + "  weathered help             anyone   this list\n"
+            + "  weathered status           anyone   version, settings, this world on/off, kept wear, tints; in a joined game what the server sends\n"
+            + "  weathered on | off         admin    wear on or off for this world, saved with the world\n"
+            + "  weathered reset [--yes]    admin    clear the kept wear of every player character (without --yes: says what it would clear)\n"
+            + "  weathered reload           admin    re-read the server's pza-admins.txt and language file\n"
+            + "  weathered show <character> admin*   that character's per-slot dust, grime and fade (part of the name, #slot.generation, or the selection)\n"
+            + "Admin: single player, or the server's own console. A joined player: only if their identity is on the server's\n"
+            + "multiplayer\\pza-admins.txt (one identity a line, # comments). *show answers at once where the world is local.\n"
+            + "More: the mod's README, \"Admin commands\"."),
         ("set.lang", En.LangLabel),
         ("set.lang.hint", En.LangHint),
         ("debug.toggle", "Wildlife: birds at carrion on / off"),
@@ -74,6 +101,6 @@ public static class Strings
         ("cmd.status.swamp", "Swamp near you: {0} fireflies, {1} frogs, {2} froxlotls, {3} mire stilts."),
     ];
 
-    public static readonly PZA.MeitouUi.PzaStrings Text = new(Table);
+    public static readonly LangTable Text = new(Table);
     public static string T(string key) => Text.T(key);
 }

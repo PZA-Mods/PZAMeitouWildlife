@@ -156,7 +156,7 @@ public static class FrogMesh
     public static object? Get(DebrisRenderer renderer, string file)
     {
         var meshes = Access.Meshes(renderer);
-        if (meshes.Contains(file)) return meshes[file];
+        if (meshes.Contains(Access.MeshKey(file))) return meshes[Access.MeshKey(file)];
         object? mesh = null;
         if (Frogillo is { } frogillo && ParseBake(file, FrameCounts(frogillo), out int bc, out int bf))
         {
@@ -169,7 +169,7 @@ public static class FrogMesh
                 Counters.Add("frogs.frogillo_frame_made");
             }
             catch (Exception e) { Log.Exception("frog.frogillo", e); }
-            meshes[file] = mesh;
+            meshes[Access.MeshKey(file)] = mesh;
             return mesh;
         }
         if (ParseAnim(file, out int clip, out int frame))
@@ -195,7 +195,7 @@ public static class FrogMesh
                 s_bakeFailed = true;
             }
             if (mesh is null) s_bakeFailed = true;
-            meshes[file] = mesh;
+            meshes[Access.MeshKey(file)] = mesh;
             return mesh;
         }
         int pose = PoseOf(file);
@@ -219,7 +219,7 @@ public static class FrogMesh
             Counters.Add("frogs.pose_made");
         }
         catch (Exception e) { Log.Exception("frog.mesh", e); }
-        meshes[file] = mesh;
+        meshes[Access.MeshKey(file)] = mesh;
         return mesh;
     }
 

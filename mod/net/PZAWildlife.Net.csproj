@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PZA's Wildlife for Meitou: the net shim (author PZA, GPLv3 or later). Built against a Meitou 0.27.1 nightly (NetMeitouDir; code-mod
+       API 9: RegisterSnapshotExtra, ISnapshotExtraCodec), which 0.27.0 and older do not have. Staged at the mod folder's ROOT (mod parity hashes
+       it) and NOT listed in meitou.json's assemblies: the main assembly loads it by reflection only when ModContext has RegisterSnapshotExtra.
+       It references the main assembly's built DLL (ModDll) for TintView; build.ps1 builds the main assembly first. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <DcGameFramework Condition="'$(DcGameFramework)' == '' and $([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '11.0'))">true</DcGameFramework>
+    <TargetFramework Condition="'$(DcGameFramework)' == 'true'">net10.0</TargetFramework>
+    <AssemblyName>PZAWildlife.Net</AssemblyName>
+    <RootNamespace>PZA.Weathered.Net</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>0.18.0</Version>
+    <Authors>PZA</Authors>
+    <Company>PZA</Company>
+    <Product>PZA's Wildlife for Meitou (net shim)</Product>
+    <Copyright>PZA, GPLv3 or later</Copyright>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=PZAMeitouWildlife/mod/net</PathMap>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="MeitouClient"><HintPath>$(NetMeitouDir)\MeitouClient.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Simulation"><HintPath>$(NetMeitouDir)\Meitou.Simulation.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Core"><HintPath>$(NetMeitouDir)\Meitou.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Data"><HintPath>$(NetMeitouDir)\Meitou.Data.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="PZAWildlife.Meitou"><HintPath>$(ModDll)</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <PropertyGroup Condition="'$(DcGameFramework)' == 'true'">
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <NoCompilerStandardLib>true</NoCompilerStandardLib>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DcGameFramework)' == 'true'">
+    <GameFramework Include="$(NetMeitouDir)\System*.dll;$(NetMeitouDir)\mscorlib.dll;$(NetMeitouDir)\netstandard.dll" Exclude="$(NetMeitouDir)\*Native*.dll" />
+    <Reference Include="@(GameFramework)"><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="CheckNetMeitouDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(NetMeitouDir)\MeitouClient.dll')" Text="MeitouClient.dll not found in NetMeitouDir='$(NetMeitouDir)' (an unpacked Meitou 0.27.1 nightly)." />
+    <Error Condition="!Exists('$(ModDll)')" Text="The main assembly ModDll='$(ModDll)' is not built." />
+  </Target>
+</Project>

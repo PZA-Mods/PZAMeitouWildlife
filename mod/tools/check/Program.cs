@@ -39,8 +39,60 @@ static class P
         Sounds(dir);
         Flight();
         Skeletons(dir, a.Length > 1 ? a[1] : @"C:\Program Files (x86)\Steam\steamapps\common\Kenshi");
+        Decay(a.Length > 1 ? a[1] : @"C:\Program Files (x86)\Steam\steamapps\common\Kenshi");
+        s_bad += WeatheredChecks.Run(dir, m);
         Console.WriteLine(s_bad == 0 ? "RESULT: PASS" : $"RESULT: FAIL ({s_bad})");
         return s_bad == 0 ? 0 : 1;
+    }
+
+    /// <summary>Decay: the husk meshes and the rusted textures made from the real install's files (and written out for the offline stills when PZA_DECAY_STILLS names a folder).</summary>
+    static void Decay(string kenshi)
+    {
+        Console.WriteLine("== decay");
+        string meshes = System.IO.Path.Combine(kenshi, "data", "character", "meshes", "stick_person"), skins = System.IO.Path.Combine(kenshi, "data", "character", "skins");
+        string? stills = Environment.GetEnvironmentVariable("PZA_DECAY_STILLS");
+        if (stills is not null) Directory.CreateDirectory(stills);
+        foreach (var name in new[] { "Stick_person", "Stick_person2", "Stick_person3", "Hive_Queen" })
+        {
+            string path = System.IO.Path.Combine(meshes, name + ".mesh");
+            if (!File.Exists(path)) { Console.WriteLine($"skip {name}: no file"); continue; }
+            var src = File.ReadAllBytes(path);
+            var first = Meitou.Data.Ogre.OgreMeshReader.Read(src);
+            for (int shape = 1; shape <= 3; shape++)
+            {
+                var made = HuskMesh.Make(src, shape);
+                var back = Meitou.Data.Ogre.OgreMeshReader.Read(made);
+                var a = first.SubMeshes[0].VertexData!.ReadPositions()!; var b = back.SubMeshes[0].VertexData!.ReadPositions()!;
+                int moved = 0;
+                float maxIn = 0;
+                for (int i = 0; i < a.Length; i++)
+                {
+                    var pa = a[i]; var pb = b[i];
+                    float d = (pa - pb).Length();
+                    if (d > 1e-4f) moved++;
+                    maxIn = Math.Max(maxIn, d);
+                }
+                float h0 = a.Max(v => v.Y), h1 = b.Max(v => v.Y);
+                Expect(made.Length == src.Length && a.Length == b.Length && moved > a.Length / 3 && Math.Abs(h1 - h0) < 0.05f * h0 && maxIn < 3f,
+                    $"husk {name} shape {shape}: same file size and vertices, {moved}/{a.Length} moved (at most {maxIn:0.00}), top {h0:0.00} -> {h1:0.00}");
+                if (stills is not null) File.WriteAllBytes(System.IO.Path.Combine(stills, $"{name}_shape{shape}.mesh"), made);
+            }
+            if (stills is not null) File.WriteAllBytes(System.IO.Path.Combine(stills, name + "_shape0.mesh"), src);
+        }
+        foreach (var (file, tag) in new[] { (@"robot\Skeleton_MarkII_DIF_HI.dds", "robot"), (@"stick_person\stick_people_body_diffuse.dds", "hive") })
+        {
+            string path = System.IO.Path.Combine(skins, file);
+            if (!File.Exists(path)) { Console.WriteLine($"skip {file}: no file"); continue; }
+            var src = File.ReadAllBytes(path);
+            var sizes = new List<int>();
+            for (int level = 0; level <= 2; level++)
+            {
+                var made = RustTexture.Make(src, level);
+                sizes.Add(made.Length);
+                if (stills is not null) File.WriteAllBytes(System.IO.Path.Combine(stills, $"{tag}_tex{level}.dds"), made);
+            }
+            Expect(sizes.Distinct().Count() == 1 && sizes[0] > 128 + 4 * 64 * 64, $"rust {file}: three uncompressed copies of one size ({sizes[0]} bytes)");
+        }
     }
 
     /// <summary>Skeletons (prototype 2026-12-05): the rules, the patch, the look copy and the bones body made from the real install's props.</summary>
@@ -52,6 +104,13 @@ static class P
                && BonesCore.Body("Stick_person.mesh", false, false) == BonesBody.None && BonesCore.Body("Fishman.mesh", false, false) == BonesBody.None
                && BonesCore.Body("human_male.mesh", true, false) == BonesBody.None && BonesCore.Body("human_male.mesh", false, true) == BonesBody.None
                && BonesCore.Body(null, false, false) == BonesBody.None, "bodies: human and Shek turn; Hive, Fishmen, robots, animals never");
+        Expect(DecayCore.Kind("Stick_person2.mesh", false, false) == DecayKind.Hive && DecayCore.Kind(@".\data\character\meshes\stick_person\Hive_Queen.mesh", false, false) == DecayKind.Hive
+               && DecayCore.Kind("Stick_person3.mesh", false, false) == DecayKind.Hive && DecayCore.Kind("Skeleton_MkII.mesh", true, false) == DecayKind.Robot
+               && DecayCore.Kind("Stick_person.mesh", false, true) == DecayKind.None && DecayCore.Kind("human_male.mesh", false, false) == DecayKind.None
+               && DecayCore.Kind(null, false, false) == DecayKind.None, "decay kinds: all Hive bodies shrivel, robots rust, animals and people never");
+        Expect(DecayCore.Look(DecayKind.Hive, 4).Level == 3 && DecayCore.Look(DecayKind.Hive, 1).Level == 0 && DecayCore.Look(DecayKind.Robot, 2).Level == 1 && DecayCore.Look(DecayKind.Robot, 4).Level == 2
+               && DecayCore.Look(DecayKind.Robot, 4, true).Level == 0 && DecayCore.Look(DecayKind.Robot, 0).Share == 0f && DecayCore.Look(DecayKind.Robot, 9).Level == 2
+               && DecayCore.Look(DecayKind.Robot, 3, true).Share == DecayPreset.RustFlatShare[3], "decay look: Hiver husk shapes 0-3 and robot rust levels 0-2 by step, a fresh body untouched, a robot without a texture copy blends all");
         double tick = 1 / 30.0;
         long hours8 = (long)Math.Ceiling(8 * BonesPreset.SecondsPerGameHour / tick);
         Expect(BonesPreset.SecondsPerGameHour == Meitou.Simulation.World.SecondsPerGameHour, "the game hour is the game's own (World.SecondsPerGameHour)");
@@ -144,12 +203,13 @@ static class P
         var m = CodeModManifest.Read(Path.Combine(dir, "meitou.json"));
         Console.WriteLine($"manifest: id={m.Id} api={m.ApiVersion} version={m.Version} entry={m.Entry} assemblies={string.Join(",", m.Assemblies)} gameVersion={m.GameVersion}");
         Expect(CodeModManifest.IsValidId(m.Id), "manifest id is valid");
-        foreach (var (ver, expectOk) in new[] { ("0.20.1", true), ("0.21.0", true), ("0.22.1", true), ("0.22.2", true), ("0.30.0", true), ("0.20.0", false) })
+        foreach (var (ver, expectOk) in new[] { ("0.40.0", true), ("0.35.0", false), ("0.34.0", false), ("0.33.0", false) })
         {
             CodeModVersion.TryParse(ver, out var g);
             var problems = CodeModChecks.Check(new List<CodeModEntry> { new("PZAWildlife", m, true) }, g);
             Expect((problems.Count == 0) == expectOk, $"CodeModChecks.Check against game {ver}: {(problems.Count == 0 ? "no problems" : string.Join("; ", problems.SelectMany(p => p.Value)))}");
         }
+        Expect(m.Incompatible.Any(c => c.Id == "pza.weathered"), "the old Weathered Gear mod cannot run beside this one");
         foreach (var dll in m.Assemblies) Expect(File.Exists(Path.Combine(dir, dll)), $"staged {dll} present");
         Expect(File.Exists(Path.Combine(dir, "PZAWildlife.mod")), "staged PZAWildlife.mod (the data mod Meitou lists the folder by) present");
 
@@ -172,7 +232,15 @@ static class P
         try
         {
             var g = (Meitou.Modding.ModSettingsGroup)ctor.Invoke(new object[] { m.Id, "PZAWildlife", s });
-            Expect(g.Settings.Count == 12, "ModSettingsGroup accepts the settings: " + string.Join(", ", g.Settings.Select(x => $"{x.Key}={x.Text}")));
+            var dupes = g.Settings.GroupBy(x => x.Key).Where(x => x.Count() > 1).Select(x => x.Key).ToArray();
+            Expect(g.Settings.Count == 28 && dupes.Length == 0, "ModSettingsGroup accepts all 28 unified settings with 0 duplicate keys: " + string.Join(", ", g.Settings.Select(x => $"{x.Key}={x.Text}")));
+            string srcRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(WildlifeMod).Assembly.Location)!, "..", "..", "src"));
+            if (Directory.Exists(srcRoot))
+            {
+                int addCalls = Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories)
+                    .Sum(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"\bAddSettings\s*\(").Count);
+                Expect(addCalls == 1, $"Meitou allows AddSettings once per mod: found {addCalls} call(s) in mod/src");
+            }
             g.Settings.First(x => x.Key == "Carrion").Set(false);
             Expect(!Driver.On, "the page's switch turns the rules off (Driver.On)");
             g.Settings.First(x => x.Key == "Carrion").Set(true);
@@ -825,6 +893,14 @@ static class P
             $"sound plan: six splashes (one not finite) give {plops.Count} plops at {string.Join(", ", plops.Select(x => x.Volume.ToString("0.00")))}; a stilt's strike the splash");
         bool has = typeof(Meitou.Modding.ModContext).Assembly.GetType("Meitou.Modding.EffectAnchor") is { } anchor
                    && typeof(Meitou.Modding.ModContext).GetMethod("PostSound", [typeof(string), anchor, typeof(float)]) is not null;
+        // 0.16.7: the plops rest where people keep passing. Ten minutes of one animal going in every 2 s (Shark), and a quiet shore
+        var gate = new PlopGate();
+        int heard = 0, tail = 0;
+        for (int t = 0; t < 600; t += 2) if (gate.Hear(t)) { heard++; if (t >= 300) tail++; }
+        Expect(heard <= 20 && tail is >= 5 and <= 8, $"busy shore: {heard} of 300 plops heard in 10 minutes, {tail} in the last 5");
+        var quiet = new PlopGate();
+        Expect(quiet.Hear(10) && quiet.Hear(10.3) && quiet.Hear(10.6) && !quiet.Hear(10.9) && !quiet.Hear(17) && quiet.Hear(19) && !quiet.Hear(30)
+               && quiet.Hear(95) && quiet.Hear(95.5) && !new PlopGate().Hear(double.NaN), "a quiet shore: three startled together are heard, then a rest; fresh after a calm minute");
         string line = SwampSounds.Setup(null!);
         Expect(has == (SwampSounds.Missing is null), $"this Meitou {(has ? "has" : "lacks")} the loose-sound call: {line}");
     }
@@ -850,6 +926,23 @@ static class P
         static float Low((Vector3[] P, Vector3[] N) f) => f.P.Where(v => MathF.Abs(v.X) < StiltMesh.BodyHalfWidth).DefaultIfEmpty(Vector3.Zero).Min(v => v.Y);
         float up = MathF.Abs(Low(ground.Frames[3][^1]) - Low(air.Frames[0][0])), down = MathF.Abs(Low(air.Frames[3][^1]) - Low(ground.Frames[4][0]));
         Expect(up < 1.5f && down < 1.5f, $"the two meshes meet at the swaps: take-off {up:0.00} units apart, landing {down:0.00}");
+        // 0.18.0: planted feet stay where they are: what touches the floor in three frames running moves back as far as the bird has come on
+        static float Slip((Vector3[] P, Vector3[] N)[] f, float seconds, float from, Func<float, float> travel)
+        {
+            float worst = 0, dt = seconds / f.Length;
+            for (int i = 0; i + 2 < f.Length; i++)
+            {
+                if (i * dt < from) continue;
+                float gone = travel((i + 1) * dt) - travel(i * dt);
+                var down = Enumerable.Range(0, f[i].P.Length).Where(v => f[i].P[v].Y < 0.12f && f[i + 1].P[v].Y < 0.12f && f[i + 2].P[v].Y < 0.12f)
+                    .Select(v => MathF.Abs(f[i + 1].P[v].Z - f[i].P[v].Z + gone)).Order().ToArray();
+                if (down.Length > 0) worst = MathF.Max(worst, down[down.Length / 2]);
+            }
+            return worst;
+        }
+        float wadeSlip = Slip(ground.Frames[1], c.WadeSeconds, 0, t => c.WadeSpeed * t), landSlip = Slip(air.Frames[3], c.LandHeadSeconds, StiltPreset.LandTouch + 0.05f, StiltCore.LandTravel);
+        Expect(wadeSlip < 0.35f && landSlip < 0.35f && StiltCore.LandTravel(-1) == 0 && StiltCore.LandTravel(float.NaN) == 0 && StiltCore.LandTravel(99) is > 70 and < 85,
+            $"planted feet stay put: wade {wadeSlip:0.00} units a frame at most, landing {landSlip:0.00}; a landing covers {StiltCore.LandTravel(99) / 10:0.0} m");
         var mesh = ground.Mesh(2, 40);
         Expect(mesh.SubMeshes[0].VertexData!.ReadPositions()!.Length == ground.Vertices && air.Mesh(1, 3).SubMeshes[0].Indices.Indices.Length == air.Indices.Length, "stilt frame meshes whole");
         Expect(File.Exists(Path.Combine(at, "textures", "ground.png")) && File.Exists(Path.Combine(at, "textures", "air.png")) && File.Exists(Path.Combine(at, "CREDITS.md")),
@@ -1116,18 +1209,20 @@ static class P
         // the Load hook: a marked name never reaches the game's own loader (which would look for a file by that name and draw nothing)
         var renderer = (Meitou.Game.Rendering.Objects.DebrisRenderer)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Meitou.Game.Rendering.Objects.DebrisRenderer));
         var meshesField = typeof(Meitou.Game.Rendering.Objects.DebrisRenderer).GetField("_meshes", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var dict = (System.Collections.IDictionary)Activator.CreateInstance(meshesField.FieldType, StringComparer.OrdinalIgnoreCase)!;
+        // keyed by name to Meitou 0.29, by DebrisRenderer.MeshKey from 0.30.0 (its own comparer is private: the default one does here)
+        var dict = (System.Collections.IDictionary)(meshesField.FieldType.GetGenericArguments()[0] == typeof(string)
+            ? Activator.CreateInstance(meshesField.FieldType, StringComparer.OrdinalIgnoreCase)! : Activator.CreateInstance(meshesField.FieldType)!);
         meshesField.SetValue(renderer, dict);
         int finds = 0;
         typeof(Meitou.Game.Rendering.Objects.DebrisRenderer).GetField("_find", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(renderer, new Func<string, string?>(_ => { finds++; return null; }));
         string marked2 = BirdFold.Name("birdtype1.mesh?birds.dds", BirdFold.Full);
-        dict[marked2] = null;
+        dict[Access.MeshKey(marked2)] = null;
         var got2 = Access.Load(renderer, marked2);
         Expect(got2 is null && finds == 0, $"DebrisRenderer.Load: a cached folded mesh is answered by the hook (the game's loader not asked: {finds} finds)");
-        dict.Remove(marked2);
+        dict.Remove(Access.MeshKey(marked2));
         Access.Load(renderer, marked2);
-        Expect(finds >= 1 && dict.Contains(marked2), $"a missing mesh file: the hook falls back to the plain mesh and caches the answer ({finds} finds)");
+        Expect(finds >= 1 && dict.Contains(Access.MeshKey(marked2)), $"a missing mesh file: the hook falls back to the plain mesh and caches the answer under the renderer's own key ({Access.MeshKey(marked2).GetType().Name}; {finds} finds)");
     }
 
     sealed record Box(Vector3 Size, bool Finite, int Count, Vector3 Min = default);

@@ -20,7 +20,6 @@ using Meitou.Data.World;
 using Meitou.Game.Rendering.Frame;
 using Meitou.Game.Host;
 using Meitou.Simulation;
-using PZA.MeitouUi;
 
 namespace PZA.Wildlife.Meitou;
 
@@ -90,7 +89,7 @@ public static class BonesLook
         try
         {
             // GameHost's own up to Meitou 0.26.3-nightly.20261205; the nightly .2 moved it to the CharacterFeed in host.Characters (found by shape)
-            s_fillDrawList = PzaHostShape.Find(s_host!.FieldType, "FillDrawList", [typeof(CharacterDrawList)], out _);
+            s_fillDrawList = HostShape.Find(s_host!.FieldType, "FillDrawList", [typeof(CharacterDrawList)], out _);
             if (s_fillDrawList is null) return "remains OFF: the game lacks GameHost.FillDrawList(CharacterDrawList) (or the character feed's)";
             h.Patch(s_fillDrawList, postfix: new HarmonyMethod(AccessTools.Method(typeof(BonesLook), nameof(ListPostfix))));
             return $"patched GameHost.FillDrawList (bones stay {RemainsRules.ClampHours(RemainsHours):0} game hours after the body is gone)";
@@ -105,12 +104,14 @@ public static class BonesLook
 
     static void WorldLookPostfix(object __instance, object[] __args, ref CharacterAppearance __result)
     {
-        if (!On) return;
+        if (!On && !DecayLook.On) return;
         try
         {
             if (__args.Length == 0 || __args[0] is not CharacterSnapshot c || c.Body is not { Dead: true } || __result is not { } look) return;
-            var body = BonesCore.Body(look.BodyMesh, look.Race?.GetBool("is robot") ?? false, look.Animal is not null);
-            if (body == BonesBody.None) return;
+            bool robot = look.Race?.GetBool("is robot") ?? false;
+            var body = On ? BonesCore.Body(look.BodyMesh, robot, look.Animal is not null) : BonesBody.None;
+            var kind = DecayLook.On ? DecayCore.Kind(look.BodyMesh, robot, look.Animal is not null) : DecayKind.None;
+            if (body == BonesBody.None && kind == DecayKind.None) return;
             var host = s_host!.GetValue(__instance);
             if (host is null) return;
             var raw = s_session!.GetValue(host);
@@ -124,6 +125,11 @@ public static class BonesLook
             {
                 if (JoinedGame.View(raw) is not { } view) return;
                 age = BonesCore.AgeHours(view.Snapshot.Tick, FirstSeen(view, c.Id), view.TickSeconds);
+            }
+            if (kind != DecayKind.None)
+            {
+                __result = DecayLook.Look(c.Id, look, kind, age, (AssetLocator)s_assets!.GetValue(host)!);   // Hive and robot bodies dry or rust; they never turn to bones
+                return;
             }
             if (!BonesCore.Turned(age, Hours)) return;
             if (Path(body, (AssetLocator)s_assets!.GetValue(host)!) is not { } path) return;
@@ -159,7 +165,7 @@ public static class BonesLook
     /// <summary>Joined game: every dead character in the player's view starts its clock, drawn yet or not.</summary>
     public static void SeeDead(SessionView view)
     {
-        if (!On) return;
+        if (!On && !DecayLook.On) return;
         foreach (var c in view.Snapshot.Characters)
             if (c.Body is { Dead: true }) FirstSeen(view, c.Id);
     }
@@ -184,7 +190,7 @@ public static class BonesLook
     {
         try
         {
-            var host = PzaHostShape.HostOf(__instance, s_host!.FieldType);   // the GameHost, or the character feed that holds it
+            var host = HostShape.HostOf(__instance, s_host!.FieldType);   // the GameHost, or the character feed that holds it
             if (host is null) return;
             var raw = s_session!.GetValue(host);
             World? world = null;
@@ -197,6 +203,8 @@ public static class BonesLook
             {
                 s_bookWorld = worldKey;
                 s_book.Reset();
+                lock (s_logged) s_logged.Clear();
+                lock (s_loggedRemains) s_loggedRemains.Clear();
             }
             float hours = RemainsRules.ClampHours(RemainsHours);
             if (!On || hours <= 0)
@@ -358,6 +366,11 @@ public static class BonesLook
             return bones;
         }
     }
+
+    /// <summary>A shallow copy of a look, to change one member of (public for the decay).</summary>
+    public static CharacterAppearance CloneLook(CharacterAppearance look) => (CharacterAppearance)s_clone.Invoke(look, null)!;
+
+    public static void SetMember(object o, string name, object? value) => Set(o, name, value);
 
     static readonly MethodInfo s_clone = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
 

@@ -1,9 +1,18 @@
 {
-  // PZA's Wildlife for Meitou (author PZA, GPLv3 or later). Schema: MeitouClient docs/modding.md "Discovery", docs/modding-dependencies.md "Manifest".
+  // PZA's Wildlife & Weather Immersion (author PZA, GPLv3 or later). Schema: MeitouClient docs/modding.md "Discovery", docs/modding-dependencies.md "Manifest".
   "id": "pza.wildlife",
-  "version": "0.16.3",
-  "apiVersion": 2,
+  "version": "0.20.2",
+  "apiVersion": 10,
   "assemblies": ["PZAWildlife.Meitou.dll"],
   "entry": "PZA.Wildlife.Meitou.WildlifeMod",
-  "gameVersion": ">=0.20.1"
+  "gameVersion": ">=0.36.0",
+  // worn gear's dirt (mod/src/Weathered). The net shim PZAWildlife.Net.dll is NOT in "assemblies": the mod loads it itself
+  "characterSurface": { "file": "dirt.glsl" },
+  // Skies lightning hook (mod/src/Skies; StormSea stays in Natural Disasters)
+  "lighting": {
+    "file": "lightning.glsl",
+    "params": { "flash": 0.0, "dir_x": 0.0, "dir_y": 1.0, "dir_z": 0.0, "col_r": 0.82, "col_g": 0.88, "col_b": 1.0, "floor": 0.35, "wrap": 0.4, "day": 2.4 }
+  },
+  // Weathered Gear, Skies, and Campfire are folded into here now
+  "incompatible": ["pza.weathered", "pza.skies", "pza.campfire"]
 }

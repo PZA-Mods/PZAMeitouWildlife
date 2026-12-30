@@ -44,8 +44,36 @@ public static class SoundPlan
     }
 }
 
+/// <summary>How often frogs and froxlotls are heard going in (0.16.7, a player: "in Shark there's alot of *plopping* noises"). In a town on the
+/// water someone always walks past the shore, so the animals leap in over and over. The first ones startled are heard as before (up to Burst
+/// within BurstSeconds); after that one plop at a time, each wait twice the last, FirstGap to LongestGap. Calm seconds without anyone going in
+/// make the shore fresh again. Sound only: every animal still leaps and splashes. Pure; the clock is passed in (real seconds).</summary>
+public sealed class PlopGate
+{
+    public const int Burst = 3;
+    public const double BurstSeconds = 1.5, FirstGap = 8, LongestGap = 45, Calm = 60;
+    double _start = double.NegativeInfinity, _lastSplash = double.NegativeInfinity, _next = double.NegativeInfinity, _gap;
+    int _burst;
+
+    /// <summary>One animal went in at <paramref name="now"/>: true when it is heard.</summary>
+    public bool Hear(double now)
+    {
+        if (!double.IsFinite(now)) return false;
+        if (now < _lastSplash) { _lastSplash = _start = _next = double.NegativeInfinity; }   // a clock that went back starts fresh
+        bool fresh = now - _lastSplash >= Calm;
+        _lastSplash = now;
+        if (fresh) { _start = now; _burst = 1; _gap = FirstGap; _next = now + _gap; return true; }
+        if (now - _start < BurstSeconds && _burst < Burst) { _burst++; return true; }
+        if (now < _next) return false;
+        _gap = Math.Min(_gap * 2, LongestGap);
+        _next = now + _gap;
+        return true;
+    }
+}
+
 public static class SwampSounds
 {
+    static readonly PlopGate s_gate = new();
     static ModContext? s_context;
     static MethodInfo? s_post, s_at;
     public static string? Missing { get; private set; } = "not set up";
@@ -73,6 +101,7 @@ public static class SwampSounds
         }
         foreach (var (file, at, volume) in SoundPlan.Plan(splashes, kind))
         {
+            if (kind != SoundPlan.Kind.Stilt && !s_gate.Hear(Environment.TickCount64 / 1000.0)) { Counters.Add("sound.rested"); continue; }
             try
             {
                 bool ok = (bool)s_post!.Invoke(s_context, [file, s_at!.Invoke(null, [at, null]), volume])!;

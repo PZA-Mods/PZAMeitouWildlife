@@ -87,7 +87,7 @@ public static class FoldedMeshes
     public static object? Get(DebrisRenderer renderer, string marked, string plain, int level)
     {
         var meshes = Access.Meshes(renderer);
-        if (meshes.Contains(marked)) return meshes[marked];
+        if (meshes.Contains(Access.MeshKey(marked))) return meshes[Access.MeshKey(marked)];
 
         object? mesh = null;
         try
@@ -101,7 +101,7 @@ public static class FoldedMeshes
         }
 
         mesh ??= Access.Load(renderer, plain);   // the unfolded one (Load on the plain name: the game's own path)
-        meshes[marked] = mesh;
+        meshes[Access.MeshKey(marked)] = mesh;
         return mesh;
     }
 

@@ -38,3 +38,14 @@ cmd.off = オフ
 cmd.status.birds = 死肉に集まる鳥 {0}：集まっている鳥 {1}、追跡中の死体 {2}。
 cmd.status.bones = 白骨化 {0}：起動してから白骨になった死体 {1}、残っている遺骨 {2}。
 cmd.status.swamp = 近くの沼：ホタル {0}、カエル {1}、フロクソロトル {2}、マイアスティルト {3}。
+# 2026-12-27 Weathered gear (machine-drafted by Claude for PZA, not yet checked by a native speaker)
+set.weathered = 風化する装備
+set.weathered.hint = 身に着けた服や鎧に、歩いた地面のほこり、砂嵐の砂、沼地の泥、旅や戦いの汚れが少しずつ付き、日光で色あせます。雨は筋を残してほこりを流し、水は浸かった部分を洗って水の跡を残し、ベッドで一晩休むと汚れが軽くなり、新しい品はきれいです。セーブデータに保存されます。
+set.weathered.look = 汚れの見た目
+set.weathered.look.hint = Light Dust：控えめでゆっくり（既定）。Road-Worn：使い込まれた見た目。Wasteland：濃くて速い、長い砂漠の旅向け。
+set.weathered.npcs = ほかの人の装備も
+set.weathered.npcs.hint = カメラの近くの人は、いる場所に応じた旅の汚れが付いた見た目になります。砂漠の放浪者はほこりまみれ、町の住民はほぼきれいです。保存はされません。
+weathered.cmd.summary = 風化する装備：状態と管理者コマンド（weathered help）
+weathered.cmd.help = weathered：身に着けた装備にほこりや汚れが付き、色あせます（PZA's Wildlife の一部）。\nweathered help — 全員：この一覧\nweathered status — 全員：バージョン、設定、このワールドのオン / オフ、保存中の汚れ。参加中のゲームではサーバーから届いた内容\nweathered on | off — 管理者：このワールドの汚れをオン / オフ（ワールドと一緒に保存）\nweathered reset [--yes] — 管理者：全プレイヤーキャラの汚れを消去（--yes なしでは消える内容を表示するだけ）\nweathered reload — 管理者：サーバーの pza-admins.txt と言語ファイルを読み直す\nweathered show <character> — 管理者：そのキャラの部位ごとのほこり、汚れ、色あせ（名前の一部、\#slot.generation、または選択中）\n管理者：シングルプレイ、またはサーバー自身のコンソール。参加プレイヤーは、サーバーの multiplayer\\pza-admins.txt に ID がある場合のみ（1 行に 1 つ）。\n詳しくは MOD の README の Admin commands。
+set.decay = ハイブとスケルトンの朽ち方
+set.decay.hint = 死んだハイブは干からびて縮み、死んだスケルトン（ロボット）は錆びます。死体が屋外に横たわる 12 ゲーム時間の間に 4 段階で進み、倒れたときのポーズのままです。表示のみで保存はされません：死体、装備、持ち物はゲームのままなので、今までどおり漁れます。オフにすれば体は元どおりに見えます。初期設定はオフ。

@@ -15,11 +15,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.16.3</Version>
+    <Version>0.20.2</Version>
     
     <Authors>PZA</Authors>
     <Company>PZA</Company>
-    <Product>PZA's Wildlife for Meitou</Product>
+    <Product>PZA's Wildlife &amp; Weather Immersion</Product>
     <Copyright>PZA, GPLv3 or later</Copyright>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -56,12 +56,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="tools\**;out\**" />
-    <None Remove="tools\**;out\**" />
+    <Compile Remove="tools\**;out\**;net\**" />
+    <None Remove="tools\**;out\**;net\**" />
     <None Include="meitou.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- PZA's Meitou UI: only its string table (PzaStrings), compiled in from source -->
-    <Compile Include="..\..\PZAMeitouUi\src\PzaStrings.cs" Link="PzaMeitouUi\%(Filename)%(Extension)" />
-    <Compile Include="..\..\PZAMeitouUi\src\PzaHostShape.cs" Link="PzaMeitouUi\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="CheckMeitouDir" BeforeTargets="ResolveAssemblyReferences">

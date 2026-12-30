@@ -1,92 +1,57 @@
 # PZA's Wildlife for Meitou: bakes the Mire Stilt's clips into frames the mod draws. Author: PZA. Licence: GPLv3 or later.
 #
 # The two meshes are the user's own Meshy models (Meshy Pro): the flight model (mire_stilt_v1) and the standing one made from its look
-# with the membrane wings folded (mire_stilt_standing_v2). The rig and clips are Mesh2Motion's CC0 bird plus PZA's neck bones, wade and
-# hunt (stilt_rig.py). Two bakes, one per mesh, in the froxlotl's format (FroxAsset, "PZAFROX1"):
-#   stilt_ground.pzaf  idle, wade, hunt, takeoff_head (the take-off's first 12%), land_tail (the landing's last 10%)
+# with the membrane wings folded (mire_stilt_standing_v2). The skeleton, flap and glide are Mesh2Motion's CC0 bird plus PZA's neck
+# bones (stilt_rig.py); the idle, wade, hunt, landing and running start are PZA's, posed after a crane (crane.py). Two bakes, one per mesh, in the froxlotl's format (FroxAsset, "PZAFROX1"):
+#   stilt_ground.pzaf  idle, wade, hunt, takeoff_head (the crouch), land_tail (the last step, wings folded)
 #   stilt_air.pzaf     takeoff_tail, flap, glide, land_head
 # Both in game units (1 unit = 10 cm), +z forward, the origin on the ground under the standing bird; the take-off and landing carry the
 # bird's own rise and fall, so the two meshes meet at the swap.
-#   python bake_stilt.py <meshy mire_stilt folder> <m2m bird plain folder> <out dir> [--gifs]
+#   python bake_stilt.py <meshy mire_stilt folder> <m2m bird plain folder> <out dir>
 # Writes <out>/stilt_ground.pzaf, <out>/stilt_air.pzaf, <out>/textures/ground.png and air.png (1024 px). Plain python (numpy, Pillow).
 import os, sys, struct, zlib, math
 import numpy as np
 
 SRC, BIRD, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
-GIFS = '--gifs' in sys.argv
 sys.argv = [sys.argv[0], SRC, BIRD, OUT, 'none']       # stilt_rig builds the rig at import; 'none' renders nothing
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stilt_rig as R
+import crane as C
 from PIL import Image
 
 UNIT = 10.0                                          # game units per metre
 
 
-def frames_of(mesh, n, pose_at, floor=False):
-    """n frames, skinned, in game units. floor: never below the ground (the take-off's crouch lowers the hips, which lift() reads as
-    the whole bird sinking: the feet stay on the ground instead)."""
+def frames_of(mesh, n, pose_at):
+    """n frames, skinned, in game units."""
     out = []
     for k in range(n):
-        posed = pose_at(k)
-        P, N = mesh.skin(posed)
-        P = P * UNIT
-        if floor and P[:, 1].min() < 0: P[:, 1] -= P[:, 1].min()
-        out.append((P, N))
+        P, N = mesh.skin(pose_at(k))
+        out.append((P * UNIT, N))
     return out
 
 
+def part(t0, t1, fps, clip):
+    """clip(t) -> (mesh, pose) from t0 to t1; both the last frame before a swap and the first after it come from the same motion."""
+    n = max(2, int(round((t1 - t0) * fps))); return (t1 - t0, frames_of(clip(t0)[0], n, lambda k: clip(t0 + (t1 - t0) * k / n)[1]))
+
+
 def ground_clips():
-    st, IW = R.stand, R.IW
-    base = R.ground_base(st, IW)
-    clips = {}
-    n = int(R.idle_len * 15)
-    clips['idle'] = (R.idle_len, frames_of(st, n, lambda k: st.pose(W := R.bird_world(R.idle, R.idle_len * k / n), root_shift=R.lift(st, W, base))))
-    nd, ln = R.clip('walk'); wl = ln / 0.6; n = int(wl * 20)
-    def wade(k):
-        W = R.highstep(nd, ln, wl * k / n * 1.0)
-        return st.pose(W, root_shift=R.feet_on_ground(st, st.pose(W)))
-    clips['wade'] = (wl, frames_of(st, n, wade))
-    n = int(R.HUNT_LEN * 15)
-    def hunt(k):
-        W, e = R.hunt(R.HUNT_LEN * k / n)
-        return st.pose(W, e, root_shift=R.feet_on_ground(st, st.pose(W, e)))
-    clips['hunt'] = (R.HUNT_LEN, frames_of(st, n, hunt))
-    to, tl = R.clip('take-off'); head = 0.12 * tl; n = max(2, int(head * 20))
-    clips['takeoff_head'] = (head, frames_of(st, n, lambda k: st.pose(W := R.bird_world(to, head * k / n), root_shift=R.lift(st, W, base)), floor=True))
-    la, ll = R.clip('land'); t0 = 0.9 * ll; tail = ll - t0; n = max(2, int(tail * 20))
-    clips['land_tail'] = (tail, frames_of(st, n, lambda k: st.pose(W := R.bird_world(la, t0 + tail * k / n), root_shift=R.lift(st, W, base)), floor=True))
-    return clips
+    st = R.stand
+    return {'idle': (C.IDLE_LEN, frames_of(st, 48, lambda k: C.rest(C.IDLE_LEN * k / 48))),
+            'wade': (C.WADE_LEN, frames_of(st, 51, lambda k: C.wade(C.WADE_LEN * k / 51))),
+            'hunt': (C.HUNT_LEN, frames_of(st, 81, lambda k: C.hunt(C.HUNT_LEN * k / 81))),
+            'takeoff_head': part(0, C.OFF_SWAP - 1e-6, 20, C.takeoff),
+            'land_tail': part(C.LAND_SWAP, C.LAND_LEN, 20, C.land)}
 
 
 def air_clips():
-    fl = R.fly
-    la, ll = R.clip('land'); LE = R.bird_world(la, ll * 0.999)
-    base = R.ground_base(fl, LE)
-    clips = {}
-    to, tl = R.clip('take-off'); t0 = 0.12 * tl; part = tl - t0; n = int(part * 30)      # 30 fps: the clip's own rise and fall are fast
-    clips['takeoff_tail'] = (part, frames_of(fl, n, lambda k: fl.pose(W := R.bird_world(to, t0 + part * k / n), root_shift=R.lift(fl, W, base)), floor=True))
+    clips = {'takeoff_tail': part(C.OFF_SWAP, C.OFF_LEN, 24, C.takeoff)}
     for name in ('flap', 'glide'):
         nd, ln = R.clip(name); n = int(ln * 20)
-        clips[name] = (ln, frames_of(fl, n, lambda k, nd=nd, ln=ln: fl.pose(W := R.bird_world(nd, ln * k / n), root_shift=R.lift(fl, W, base))))
-    head = 0.9 * ll; n = int(head * 30)
-    clips['land_head'] = (head, frames_of(fl, n, lambda k: fl.pose(W := R.bird_world(la, head * k / n), root_shift=R.lift(fl, W, base)), floor=True))
+        clips[name] = (ln, frames_of(R.fly, n, lambda k, nd=nd, ln=ln: C.flight(nd, ln * k / n)))
+    clips['land_head'] = part(0, C.LAND_SWAP - 1e-6, 24, C.land)
     return clips
-
-
-def wade_speed(clips, mesh):
-    """The wade's ground speed (units/s): each foot's toe tip (its lowest-reaching vertex) slides back while it is planted (within
-    0.3 units of the ground): that slide's distance over its time, both feet averaged."""
-    length, frames = clips['wade']
-    Z = np.array([P for P, _ in frames]); dt = length / len(frames)
-    speeds = []
-    for sgn in (1, -1):
-        side = np.where(sgn * mesh.V[:, 0] > 0.02)[0]
-        toe = side[np.argmin(Z[:, side, 1].max(0))]          # the vertex that stays lowest over the cycle on this side
-        y, z = Z[:, toe, 1], Z[:, toe, 2]
-        down = y < y.min() + 0.3
-        if down.sum() >= 2:
-            zs = z[down]; speeds.append(float(zs.max() - zs.min()) / (down.sum() * dt))
-    return float(np.mean(speeds)) if speeds else 0.0
 
 
 def write(path, mesh, clips, walk_speed):
@@ -113,7 +78,7 @@ def write(path, mesh, clips, walk_speed):
 
 os.makedirs(os.path.join(OUT, 'textures'), exist_ok=True)
 g, a = ground_clips(), air_clips()
-speed = wade_speed(g, R.stand)
+speed = C.WADE_SPEED * UNIT                          # the planted feet's own speed over the ground
 print('wade ground speed %.2f units/s; flight mesh %.2f m/unit' % (speed, R.fly.mpu))
 # the swap must meet: the standing mesh's last take-off-head frame and the flight mesh's first take-off-tail frame, lowest points
 for (gn, gi), (an, ai) in ((('takeoff_head', -1), ('takeoff_tail', 0)), (('land_tail', 0), ('land_head', -1))):

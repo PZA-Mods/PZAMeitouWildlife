@@ -14,6 +14,7 @@ using HarmonyLib;
 using Meitou.Data.Gameplay;
 using Meitou.Game.Effects;
 using Meitou.Game.Host;
+using Meitou.Modding;
 
 namespace PZA.Wildlife.Meitou;
 
@@ -97,6 +98,9 @@ public static class Access
     public static MethodInfo? AddPieces, LoadMesh;
     static MethodInfo? s_build;
     static FieldInfo? s_meshes, s_find;
+    // the cache's key: a string to Meitou 0.29 (the mesh name for a piece with no limb look), DebrisRenderer.MeshKey(Mesh, Diffuse) from 0.30.0
+    static ConstructorInfo? s_meshKey;
+    static bool s_stringKeys;
     static AccessTools.FieldRef<object, long>? s_id;
     public static string? FoldMissing { get; private set; }
     public static bool CanFold => FoldMissing is null;
@@ -119,7 +123,13 @@ public static class Access
         if (AddPieces is null) lacks.Add("BirdFlocks.AddPieces");
         if (LoadMesh is null) lacks.Add("DebrisRenderer.Load");
         if (s_build is null) lacks.Add("DebrisRenderer.Build");
-        if (s_meshes is null || !typeof(System.Collections.IDictionary).IsAssignableFrom(s_meshes.FieldType)) lacks.Add("DebrisRenderer._meshes");
+        if (s_meshes is not null && s_meshes.FieldType.IsGenericType && s_meshes.FieldType.GetGenericArguments() is [var keyType, _])
+        {
+            s_stringKeys = keyType == typeof(string);
+            s_meshKey = s_stringKeys ? null : keyType.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, [typeof(string), typeof(string)]);
+        }
+        if (s_meshes is null || !typeof(System.Collections.IDictionary).IsAssignableFrom(s_meshes.FieldType) || (!s_stringKeys && s_meshKey is null))
+            lacks.Add("DebrisRenderer._meshes");
         if (s_find is null || s_find.FieldType != typeof(Func<string, string?>)) lacks.Add("DebrisRenderer._find");
         if (s_id is null) lacks.Add("Bird.Id");
         FoldMissing = lacks.Count == 0 ? null : string.Join(", ", lacks);
@@ -127,6 +137,8 @@ public static class Access
 
     public static long Id(object bird) => s_id!(bird);
     public static System.Collections.IDictionary Meshes(object renderer) => (System.Collections.IDictionary)s_meshes!.GetValue(renderer)!;
+    /// <summary>The cache key the renderer's own draw looks a piece with no limb look up by: the name to 0.29, MeshKey(name, null) from 0.30.0.</summary>
+    public static object MeshKey(string file) => s_stringKeys ? file : s_meshKey!.Invoke([file, null]);
     public static Func<string, string?> Find(object renderer) => (Func<string, string?>)s_find!.GetValue(renderer)!;
     public static object? Build(object renderer, string file, global::Meitou.Data.Ogre.OgreMesh ogre, string? diffuse) =>
         s_build!.Invoke(renderer, [file, file, ogre, null, diffuse]);
@@ -177,48 +189,24 @@ public static class Access
     /// <summary>What <see cref="JoinedGame.Resolve"/> found, for the log.</summary>
     public static string JoinedLine = "";
 
-    static FieldInfo? s_playerField, s_bannerField, s_biomeNameField;
-    static PropertyInfo? s_bannerProp, s_regionAtProp;
-    static bool s_biomeResolved;
+    // ---- public ModFrame environment (0.33.0+: RegionNameAt + Weather.Rain)
+    static volatile string? s_biomeName;
+    static float s_rainStrength;
 
-    /// <summary>Current biome name under the camera pivot (queries BiomeBanner.RegionAt directly so loading inside a biome works immediately,
-    /// falling back to BiomeBanner._biomeName if RegionAt is unavailable).</summary>
-    public static string? BiomeName(object birdsHost, Vector3 pivot)
+    public static void OnFrame(ModFrame frame)
     {
-        if (s_host?.GetValue(birdsHost) is not { } host) return null;
-        if (!s_biomeResolved)
-        {
-            s_biomeResolved = true;
-            var ht = host.GetType();
-            s_playerField = AccessTools.GetDeclaredFields(ht).FirstOrDefault(f => f.FieldType.Name == "PlayerInterface");
-            if (s_playerField is not null)
-            {
-                var pt = s_playerField.FieldType;
-                s_bannerProp = AccessTools.Property(pt, "BiomeBanner");
-                s_bannerField = AccessTools.GetDeclaredFields(pt).FirstOrDefault(f => f.FieldType.Name == "BiomeBanner");
-                var bt = s_bannerProp?.PropertyType ?? s_bannerField?.FieldType;
-                if (bt is not null)
-                {
-                    s_regionAtProp = AccessTools.Property(bt, "RegionAt");
-                    s_biomeNameField = AccessTools.Field(bt, "_biomeName");
-                }
-            }
-        }
-        if (s_playerField is null) return null;
-        var player = s_playerField.GetValue(host);
-        if (player is null) return null;
-        var banner = s_bannerProp is not null ? s_bannerProp.GetValue(player) : s_bannerField?.GetValue(player);
-        if (banner is null) return null;
-
-        // Primary path: query RegionAt(pivot.X, pivot.Z) so Swamp is detected on frame 1 even when loading a save inside it.
-        if (s_regionAtProp?.GetValue(banner) is Func<float, float, (string Id, string Name)?> regionAt)
-        {
-            if (WildCore.Finite(pivot) && regionAt(pivot.X, pivot.Z) is { } here) return here.Name;
-        }
-        return s_biomeNameField?.GetValue(banner) as string;
+        var target = frame.CameraTarget;
+        if (WildCore.Finite(target)) s_biomeName = frame.RegionNameAt(target);
+        float rain = frame.Weather.Rain;
+        // Meitou's rain is the weather's rain intensity times its strength (tens, not 0..1); its own surfaces use rain / 50, capped at 1
+        // (WeatherSurfaces.RainAmount). Passed raw, the lightest drizzle already thinned the fireflies to their floor.
+        s_rainStrength = float.IsFinite(rain) ? Math.Clamp(rain / 50f, 0f, 1f) : 0f;
     }
 
-    static FieldInfo? s_gpuField, s_surfacesField, s_rainField, s_terrainField;
+    /// <summary>Current biome name under the camera pivot, read via ModFrame.RegionNameAt.</summary>
+    public static string? BiomeName(object birdsHost, Vector3 pivot) => s_biomeName;
+
+    static FieldInfo? s_gpuField, s_terrainField;
     static MethodInfo? s_heightAtMethod;
     static bool s_envResolved;
 
@@ -229,21 +217,12 @@ public static class Access
         s_gpuField = AccessTools.Field(hostType, "Gpu");
         if (s_gpuField is null) return;
         var gt = s_gpuField.FieldType;
-        s_surfacesField = AccessTools.Field(gt, "Surfaces");
-        if (s_surfacesField is not null) s_rainField = AccessTools.Field(s_surfacesField.FieldType, "Rain");
         s_terrainField = AccessTools.Field(gt, "Terrain");
         if (s_terrainField is not null) s_heightAtMethod = AccessTools.Method(s_terrainField.FieldType, "HeightAt", [typeof(float), typeof(float)]);
     }
 
-    /// <summary>Current rain strength (0..1) from GameHost.Gpu.Surfaces.Rain, or 0 if unavailable.</summary>
-    public static float RainStrength(object birdsHost)
-    {
-        if (s_host?.GetValue(birdsHost) is not { } host) return 0f;
-        ResolveEnv(host.GetType());
-        if (s_gpuField?.GetValue(host) is not { } gpu) return 0f;
-        if (s_surfacesField?.GetValue(gpu) is not { } surfaces) return 0f;
-        return s_rainField?.GetValue(surfaces) is float r && float.IsFinite(r) ? r : 0f;
-    }
+    /// <summary>Current rain strength (0..1), read via ModFrame.Weather.Rain.</summary>
+    public static float RainStrength(object birdsHost) => s_rainStrength;
 
     /// <summary>Terrain height query from GameHost.Gpu.Terrain.HeightAt, so fireflies work even without bird flocks.</summary>
     public static Func<float, float, float>? TerrainHeight(object birdsHost)

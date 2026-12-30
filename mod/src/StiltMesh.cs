@@ -106,7 +106,7 @@ public static class StiltMesh
     public static object? Get(DebrisRenderer renderer, string file)
     {
         var meshes = Access.Meshes(renderer);
-        if (meshes.Contains(file)) return meshes[file];
+        if (meshes.Contains(Access.MeshKey(file))) return meshes[Access.MeshKey(file)];
         object? mesh = null;
         try
         {
@@ -120,7 +120,7 @@ public static class StiltMesh
             }
         }
         catch (Exception e) { Log.Exception("stilt.mesh", e); }
-        meshes[file] = mesh;
+        meshes[Access.MeshKey(file)] = mesh;
         return mesh;
     }
 }

@@ -16,6 +16,7 @@ param(
     [switch]$Fuzz,
     [string]$MeitouDir = "",
     [string]$RunOn = "",
+    [string]$NetMeitouDir = "",   # the release the net shim PZAWildlife.Net.dll is built against (default: MeitouDir, 0.33.0 or newer)
     [string]$KenshiDir = "C:\Program Files (x86)\Steam\steamapps\common\Kenshi"   # the check reads birdtype1.mesh there (read only)
 )
 $ErrorActionPreference = "Stop"
@@ -30,12 +31,24 @@ if (-not (Test-Path (Join-Path $MeitouDir "MeitouClient.dll"))) { throw "MeitouC
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
 
 $bin = Get-ChildItem (Join-Path $here "bin\Release") -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$mainDll = Join-Path $bin.FullName "PZAWildlife.Meitou.dll"
+if ($NetMeitouDir -eq "") { $NetMeitouDir = $MeitouDir }
+$NetMeitouDir = [System.IO.Path]::GetFullPath($NetMeitouDir)
+& dotnet build (Join-Path $here "net\PZAWildlife.Net.csproj") -c Release -nologo "-p:NetMeitouDir=$NetMeitouDir" "-p:ModDll=$mainDll"
+if ($LASTEXITCODE -ne 0) { throw "net shim build failed ($LASTEXITCODE)" }
+$netBin = Get-ChildItem (Join-Path $here "net\bin\Release") -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $stage = Join-Path $here "out\PZAWildlife"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force (Join-Path $stage "lang") | Out-Null
 Copy-Item (Join-Path $bin.FullName "PZAWildlife.Meitou.dll") $stage -Force
 Copy-Item (Join-Path $here "meitou.json") $stage -Force
+Copy-Item (Join-Path $here "dirt.glsl") $stage -Force
+Copy-Item (Join-Path $here "lightning.glsl") $stage -Force
+Copy-Item (Join-Path $netBin.FullName "PZAWildlife.Net.dll") $stage -Force   # root: hashed by mod parity; not in meitou.json
 Copy-Item (Join-Path $here "lang\meitou.*.txt") (Join-Path $stage "lang") -Force
+# Skies thunder sounds
+New-Item -ItemType Directory -Force (Join-Path $stage "sounds") | Out-Null
+Copy-Item (Join-Path $here "sounds\*thunder*") (Join-Path $stage "sounds") -Force
 # the froxlotl: the bake and its colours (TheIvoryDisaster's model and textures, PZA's gait), with its credit
 New-Item -ItemType Directory -Force (Join-Path $stage "assets\froxlotl\textures") | Out-Null
 Copy-Item (Join-Path $here "assets\froxlotl\froxlotl.pzaf") (Join-Path $stage "assets\froxlotl") -Force
@@ -68,7 +81,7 @@ $w = New-Object System.IO.BinaryWriter($fs)
 try {
     $w.Write([int]16); $w.Write([int]1)
     Write-FcsString $w "PZA"
-    Write-FcsString $w "PZA's Wildlife for Meitou (code mod pza.wildlife): birds land at carrion, peck, and fly off when people come near. Holds no records. GPLv3."
+    Write-FcsString $w "PZA's Wildlife for Meitou (code mod pza.wildlife): birds land at carrion, peck, and fly off when people come near; worn gear gathers dust, grime and sun fade. Holds no records. GPLv3."
     Write-FcsString $w ""; Write-FcsString $w ""
     $w.Write([int]0); $w.Write([int]0)
 } finally { $w.Close() }
@@ -94,6 +107,7 @@ if ($Check) {
     if ($LASTEXITCODE -ne 0) { throw "check tool build failed ($LASTEXITCODE)" }
     Copy-Item (Join-Path $here "out\checkbin\check.dll") $rt -Force
     Copy-Item $stagedDll $rt -Force
+    Copy-Item (Join-Path $stage "PZAWildlife.Net.dll") $rt -Force
     $cfg = '{ "runtimeOptions": { "tfm": "net11.0", "includedFrameworks": [ { "name": "Microsoft.NETCore.App", "version": "11.0.0" } ] } }'
     Set-Content -Path (Join-Path $rt "check.runtimeconfig.json") -Value $cfg -Encoding ascii
     Push-Location $rt
@@ -104,6 +118,8 @@ if ($Check) {
 # the fuzz harness (tests\fuzz, PZA's Meitou UI fuzz kit) on the build release: -Fuzz runs it, and so does every -Check (a release also needs
 # the mutation check, PZAMeitouUi\fuzz\mutate.py). It never starts the game.
 if ($Fuzz -or $Check) {
+    & python -I (Join-Path $here "..\tests\fuzz\glsl_to_cs.py") --check
+    if ($LASTEXITCODE -ne 0) { throw "tests\fuzz\DirtShader.g.cs is stale: run glsl_to_cs.py" }
     $fuzzRunner = Join-Path $here "..\..\PZAMeitouUi\fuzz\run_fuzz.ps1"
     & powershell -NoProfile -ExecutionPolicy Bypass -File $fuzzRunner -Repo (Join-Path $here "..") -MeitouDir $MeitouDir
     if ($LASTEXITCODE -ne 0) { throw "fuzz FAILED ($LASTEXITCODE): report in tests\out\fuzz\fuzz-report.txt" }

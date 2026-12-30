@@ -38,3 +38,14 @@ cmd.off = 关
 cmd.status.birds = 食腐鸟 {0}：停留的鸟 {1}，追踪的尸体 {2}。
 cmd.status.bones = 白骨化 {0}：启动以来变成白骨的尸体 {1}，仍在显示的遗骨 {2}。
 cmd.status.swamp = 你附近的沼泽：萤火虫 {0}、青蛙 {1}、蛙螈 {2}、沼泽长脚鸟 {3}。
+# 2026-12-27 Weathered gear (machine-drafted by Claude for PZA, not yet checked by a native speaker)
+set.weathered = 风化装备
+set.weathered.hint = 穿着的衣服和护甲会慢慢沾上脚下的尘土、沙暴中的沙子、沼泽的泥、赶路和战斗的污垢，并在阳光下褪色。雨水会留下水痕并冲掉灰尘，水会洗净浸没的部分并留下水线，在床上睡一晚会减轻污垢，新物品是干净的。保存在你的存档中。
+set.weathered.look = 磨损外观
+set.weathered.look.hint = Light Dust：轻微而缓慢，默认。Road-Worn：久经使用的样子。Wasteland：更重更快，适合长途沙漠跋涉。
+set.weathered.npcs = 其他人的磨损装备
+set.weathered.npcs.hint = 镜头附近的人会按所在地点呈现固定的风尘外观：沙漠流浪者满身尘土，城镇居民几乎干净。不为他们保存任何内容。
+weathered.cmd.summary = 风化装备：状态和管理员命令（weathered help）
+weathered.cmd.help = weathered：穿着的装备会积累灰尘、污垢并褪色（PZA's Wildlife 的一部分）。\nweathered help — 所有人：此列表\nweathered status — 所有人：版本、设置、此世界是否开启、已保存的磨损；联机时显示服务器发送的内容\nweathered on | off — 管理员：开启或关闭此世界的磨损，随世界保存\nweathered reset [--yes] — 管理员：清除所有玩家角色的磨损（不加 --yes 只说明会清除什么）\nweathered reload — 管理员：重新读取服务器的 pza-admins.txt 和语言文件\nweathered show <character> — 管理员：该角色各部位的灰尘、污垢和褪色（名字的一部分、\#slot.generation 或当前选择）\n管理员：单人游戏，或服务器自己的控制台。加入的玩家：仅当其身份在服务器的 multiplayer\\pza-admins.txt 中（每行一个）。\n更多：模组 README 的 Admin commands。
+set.decay = 蜂巢族与骷髅腐化
+set.decay.hint = 死去的蜂巢族会干枯萎缩，死去的骷髅（机器人）会生锈，在尸体露天躺着的 12 个游戏小时内分四步进行，保持倒下时的姿势。仅显示，从不保存：尸体、装备和物品栏仍由游戏管理，依然可以搜刮。关闭后尸体恢复原样。默认关闭。

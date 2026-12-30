@@ -215,7 +215,7 @@ public sealed class BirdRig
     public static object? Get(DebrisRenderer renderer, string marked)
     {
         var meshes = Access.Meshes(renderer);
-        if (meshes.Contains(marked)) return meshes[marked];
+        if (meshes.Contains(Access.MeshKey(marked))) return meshes[Access.MeshKey(marked)];
         object? mesh = null;
         try
         {
@@ -235,7 +235,7 @@ public sealed class BirdRig
         }
         catch (Exception e) { Log.Exception("rig.mesh", e); }
         mesh ??= Access.Load(renderer, marked[..marked.IndexOf(Marker, StringComparison.Ordinal)] + (marked.IndexOf('?') is var qq && qq >= 0 ? marked[qq..] : ""));
-        meshes[marked] = mesh;
+        meshes[Access.MeshKey(marked)] = mesh;
         return mesh;
     }
 

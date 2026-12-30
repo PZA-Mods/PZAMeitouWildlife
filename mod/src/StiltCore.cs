@@ -1,5 +1,5 @@
 // PZA's Wildlife for Meitou. Author: PZA. Licence: GPLv3 or later.
-// The Mire Stilt (the user's own Meshy models; Mesh2Motion's CC0 bird rig and clips plus PZA's wade and hunt): the rules, pure System.Numerics,
+// The Mire Stilt (the user's own Meshy models; Mesh2Motion's CC0 bird rig and clips plus PZA's wade, hunt, landing and running start): the rules, pure System.Numerics,
 // render-side only, never saved. One to three come to the Swamp near the camera (three at dusk and dawn): each flies in from far off, glides
 // down and lands in shallow water, then wades, stands and hunts. A strike splashes; now and then it takes a frog or a froxlotl within beak
 // reach (that one is gone, as if eaten). Anyone within FleeRadius makes it take off and fly away; after a few hunts it leaves anyway, and a
@@ -33,15 +33,20 @@ public static class StiltPreset
     /// <summary>The drawn bird banks into its turns (BankGain rad per rad/s of turn, at most BankMax), easing at BankEase per s, and pitches
     /// with its climb (PitchGain of the climb angle).</summary>
     public const float BankGain = 0.7f, BankMax = 0.55f, BankEase = 4, PitchGain = 0.8f;
+    /// <summary>The landing (0.18.0, posed after a crane): it brakes from FlySpeed to LandRunSpeed (units/s) by the time its feet touch,
+    /// LandTouch s in, then runs that out to a stop in LandRun s. The baked landing plants its feet by the same law (crane.py land_travel).</summary>
+    public const float LandTouch = 1.45f, LandRun = 1.10f, LandRunSpeed = 9;
     /// <summary>In the air its body keeps at least AirClear over the ground under it (units; a hill on the way in or out).</summary>
     public const float AirClear = 5;
     /// <summary>Wing beats on the way in: flapping for the first FlapFirst s, then a burst of FlapBurst s every FlapEvery s (else gliding).</summary>
     public const float FlapFirst = 1.6f, FlapEvery = 5, FlapBurst = 1.1f;
-    /// <summary>On the ground: idle IdleMin..IdleMax s, wade WadeMin..WadeMax s, turning at most GroundTurn rad/s.</summary>
+    /// <summary>On the ground: idle IdleMin..IdleMax s, wade WadeMin..WadeMax s (both to the nearest half idle and whole stride), turning at most GroundTurn rad/s.</summary>
     public const float IdleMin = 2, IdleMax = 5, WadeMin = 3, WadeMax = 8, GroundTurn = 1.0f;
+    /// <summary>Where in its stride a wade starts and ends (0.18.0): the frame nearest the plain stance, so the feet don't jump there.</summary>
+    public const float WadeFrom = 0.95f;
     /// <summary>The strike lands StrikeAt s into the hunt clip; its beak reaches BeakAhead units ahead of the feet, BeakReach around it
     /// (units, at scale 1); CatchChance of a strike takes the prey in reach.</summary>
-    public const float StrikeAt = 2.9f, BeakAhead = 13, BeakReach = 13, CatchChance = 0.3f;
+    public const float StrikeAt = 2.9f, BeakAhead = 10, BeakReach = 13, CatchChance = 0.3f;
     /// <summary>Hunts before it leaves on its own; seconds before a new one comes after one left.</summary>
     public const int HuntsMin = 2, HuntsMax = 5;
     public const float ReturnMin = 25, ReturnMax = 60;
@@ -54,12 +59,12 @@ public static class StiltPreset
 /// wade, hunt, the take-off's head, the landing's tail. Air (flight mesh): the take-off's tail, flap, glide, the landing's head. The lows
 /// are the lowest point of a clip (units over the origin), which make the air meet the ground at the swaps.</summary>
 public sealed record StiltClips(
-    float IdleSeconds = 1.17f, int IdleFrames = 17, float WadeSeconds = 0.69f, int WadeFrames = 13, float WadeSpeed = 1.43f,
-    float HuntSeconds = 5.4f, int HuntFrames = 81, float TakeoffHeadSeconds = 0.16f, int TakeoffHeadFrames = 3,
-    float LandTailSeconds = 0.17f, int LandTailFrames = 3,
-    float TakeoffTailSeconds = 1.17f, int TakeoffTailFrames = 35, float FlapSeconds = 0.54f, int FlapFrames = 10,
-    float GlideSeconds = 0.54f, int GlideFrames = 10, float LandHeadSeconds = 1.5f, int LandHeadFrames = 44,
-    float LandLow = 43.5f, float GlideLow = 43.28f, float FlapLow = 43.24f, float TakeoffEndLow = 43.75f)
+    float IdleSeconds = 4f, int IdleFrames = 48, float WadeSeconds = 3.4f, int WadeFrames = 51, float WadeSpeed = 3.74f,
+    float HuntSeconds = 5.4f, int HuntFrames = 81, float TakeoffHeadSeconds = 0.25f, int TakeoffHeadFrames = 5,
+    float LandTailSeconds = 0.4f, int LandTailFrames = 8,
+    float TakeoffTailSeconds = 2.05f, int TakeoffTailFrames = 49, float FlapSeconds = 0.54f, int FlapFrames = 10,
+    float GlideSeconds = 0.54f, int GlideFrames = 10, float LandHeadSeconds = 3.2f, int LandHeadFrames = 77,
+    float LandLow = 40.97f, float GlideLow = 40.74f, float FlapLow = 40.7f, float TakeoffEndLow = 17.69f)
 {
     public float LandSeconds => LandHeadSeconds + LandTailSeconds;
     public float TakeoffSeconds => TakeoffHeadSeconds + TakeoffTailSeconds;
@@ -248,7 +253,16 @@ public sealed class StiltCore
     }
 
     /// <summary>Where the landing starts: LandReach short of the spot along the way in (it covers that in the landing, slowing to a stop).</summary>
-    float LandReach(Stilt s) => StiltPreset.FlySpeed * 0.5f * Clips.LandSeconds * s.Scale;
+    static float LandReach(Stilt s) => LandTravel(float.MaxValue) * s.Scale;
+
+    /// <summary>How far a landing has come after t s (units at scale 1): braking evenly to the touch, then running out evenly to a stop.</summary>
+    public static float LandTravel(float t)
+    {
+        if (!(t > 0)) return 0;
+        float air = MathF.Min(t, StiltPreset.LandTouch), run = Math.Clamp(t - StiltPreset.LandTouch, 0, StiltPreset.LandRun);
+        return StiltPreset.FlySpeed * air - (StiltPreset.FlySpeed - StiltPreset.LandRunSpeed) * air * air / (2 * StiltPreset.LandTouch)
+               + StiltPreset.LandRunSpeed * (run - run * run / (2 * StiltPreset.LandRun));
+    }
 
     /// <summary>Straight in at FlySpeed, coming down from the cruise to the landing's own start height (the clips meet there).</summary>
     void ArriveStep(Stilt s, float dt, Func<float, float, float> ground)
@@ -293,23 +307,25 @@ public sealed class StiltCore
     /// <summary>The flight clips' lowest body point over the origin (the lower of the flap's and the glide's).</summary>
     public float AirLow => MathF.Min(Clips.GlideLow, Clips.FlapLow);
 
-    /// <summary>The landing clip plays (its own fall from the air); the bird slows to a stop on the spot; the standing mesh takes over for
+    /// <summary>The landing clip plays (its own fall from the air); the bird brakes, touches and runs out to a stop on the spot; the standing mesh takes over for
     /// the clip's last part (Draw).</summary>
     void LandStep(Stilt s)
     {
-        float u = Math.Clamp(s.Clock / Clips.LandSeconds, 0, 1);
-        float ease = 1 - (1 - u) * (1 - u);
+        float ease = LandTravel(s.Clock) / LandTravel(float.MaxValue);
         s.Pos = new Vector3(s.From.X + (s.Spot.X - s.From.X) * ease, s.Ground, s.From.Z + (s.Spot.Z - s.From.Z) * ease);
-        if (u < 1) return;
-        ToIdle(s);
+        if (s.Clock >= MathF.Max(Clips.LandSeconds, StiltPreset.LandTouch + StiltPreset.LandRun)) ToIdle(s);
     }
 
     void ToIdle(Stilt s)
     {
         s.State = StiltState.Idle;
         s.Clock = 0;
-        s.Timer = Range(StiltPreset.IdleMin, StiltPreset.IdleMax);
+        s.Anim = 0;
+        s.Timer = Whole(Range(StiltPreset.IdleMin, StiltPreset.IdleMax), Clips.IdleSeconds / 2);
     }
+
+    /// <summary>The time to the nearest whole number of parts (at least one); as it is when a part is not a positive number.</summary>
+    static float Whole(float seconds, float part) => part > 0.05f && float.IsFinite(part) ? MathF.Max(1, MathF.Round(seconds / part)) * part : seconds;
 
     /// <summary>Stands; then wades, or hunts (half and half), or leaves once its hunts are done.</summary>
     void IdleStep(Stilt s, float dt)
@@ -327,7 +343,8 @@ public sealed class StiltCore
         if (_random.NextDouble() < 0.5)
         {
             s.State = StiltState.Wade;
-            s.Timer = Range(StiltPreset.WadeMin, StiltPreset.WadeMax);
+            s.Timer = Whole(Range(StiltPreset.WadeMin, StiltPreset.WadeMax), Clips.WadeSeconds);
+            s.Anim = StiltPreset.WadeFrom * Clips.WadeSeconds;
             s.WantYaw = s.Yaw + Range(-1.2f, 1.2f);
             Count?.Invoke("stilt.wade");
         }
