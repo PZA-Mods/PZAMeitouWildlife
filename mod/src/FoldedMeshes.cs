@@ -43,40 +43,74 @@ public static class FoldedMeshes
 
     #region The pieces
 
+    [ThreadStatic] static List<RigFrame>? t_frames;
+    [ThreadStatic] static List<int>? t_levels;
+
     /// <summary>The postfix's step: every piece of a landed bird gets the folded mesh, placed by the folded mesh's middle.</summary>
     public static void SwapPieces(List<DebrisPiece> pieces, int start, Func<string, Vector3?> centreOf)
     {
         if (!Driver.On) return;
+        int from = Math.Max(0, start);
+        int count = pieces.Count - from;
+        if (count <= 0) return;
+
         if (BirdRig.On && BirdRig.Loaded is { } rig)
         {
-            for (int i = Math.Max(0, start); i < pieces.Count; i++)
+            var frames = t_frames ??= [];
+            frames.Clear();
+            double now = s_clock.Elapsed.TotalSeconds;
+            lock (s_lock)
+            {
+                for (int i = from; i < pieces.Count; i++)
+                {
+                    var piece = pieces[i];
+                    frames.Add(BirdFold.CanFoldMesh(piece.Mesh)
+                        ? (s_rigs.TryGetValue(piece.Id, out var f) ? f : RigPreset.Free(0, false, piece.Id, now))
+                        : default);
+                }
+            }
+            long drawn = 0;
+            for (int i = from; i < pieces.Count; i++)
             {
                 var piece = pieces[i];
                 if (!BirdFold.CanFoldMesh(piece.Mesh) || centreOf(piece.Mesh) is not { } centre) continue;
-                string name = BirdRig.Name(piece.Mesh, RigOf(piece.Id), rig);
+                string name = BirdRig.Name(piece.Mesh, frames[i - from], rig);
                 if (centreOf(name) is not { } middle) continue;
                 var origin = piece.Position - Vector3.Transform(centre * piece.Scale, piece.Rotation);
                 pieces[i] = piece with { Mesh = name, Position = origin + Vector3.Transform(middle * piece.Scale, piece.Rotation) };
-                Counters.Add("draw.rig");
+                drawn++;
             }
+            if (drawn > 0) Counters.Add("draw.rig", drawn);
             return;
         }
+        var levels = t_levels ??= [];
+        levels.Clear();
         lock (s_lock)
         {
             if (s_levels.Count == 0) return;
+            for (int i = from; i < pieces.Count; i++)
+            {
+                var piece = pieces[i];
+                levels.Add(BirdFold.CanFoldMesh(piece.Mesh) ? s_levels.GetValueOrDefault(piece.Id) : 0);
+            }
         }
-        for (int i = Math.Max(0, start); i < pieces.Count; i++)
+        long foldedCount = 0, flapCount = 0, partFoldedCount = 0;
+        for (int i = from; i < pieces.Count; i++)
         {
             var piece = pieces[i];
-            if (!BirdFold.CanFoldMesh(piece.Mesh)) continue;
-            int level = LevelOf(piece.Id);
+            int level = levels[i - from];
             if (level <= 0 || !BirdFold.ValidPose(level) || centreOf(piece.Mesh) is not { } centre) continue;
             string name = BirdFold.PoseName(piece.Mesh, level);
             if (centreOf(name) is not { } folded) continue;
             var origin = piece.Position - Vector3.Transform(centre * piece.Scale, piece.Rotation);
             pieces[i] = piece with { Mesh = name, Position = origin + Vector3.Transform(folded * piece.Scale, piece.Rotation) };
-            Counters.Add(level == BirdFold.Full ? "draw.folded" : level > 100 ? "draw.flap" : "draw.part_folded");
+            if (level == BirdFold.Full) foldedCount++;
+            else if (level > 100) flapCount++;
+            else partFoldedCount++;
         }
+        if (foldedCount > 0) Counters.Add("draw.folded", foldedCount);
+        if (flapCount > 0) Counters.Add("draw.flap", flapCount);
+        if (partFoldedCount > 0) Counters.Add("draw.part_folded", partFoldedCount);
     }
 
     #endregion

@@ -6,6 +6,7 @@
 // The weights are made here from the installed mesh: a wing vertex (|x| past the shoulder) follows its wing's bones by span, a body vertex
 // the body's by z, blended over the shoulder; each vertex takes the two neighbouring bones of its chain. Each (clip, frame) is one debris
 // mesh ("birdtype1.mesh#pzarig1.4?texture"), the game's own texture kept. A game or bake that lacks anything: the folded-wing poses.
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Numerics;
 using Meitou.Data.Ogre;
@@ -26,6 +27,31 @@ public sealed class BirdRig
     public float[] Seconds = [];
     /// <summary>Per clip, per frame, per bone: the skin matrix (System.Numerics row-vector form: p' = Transform(p, M)).</summary>
     public Matrix4x4[][][] Skin = [];
+
+    // Cached sorted bone indices per side (0 body, 1 +x wing, 2 -x wing), keyed by Bones array reference so direct test reassignment stays valid.
+    Bone[]? _chainBones;
+    int[][]? _chains;
+
+    int[] ChainFor(int side)
+    {
+        var bones = Bones;
+        var chains = _chains;
+        if (chains is null || !ReferenceEquals(_chainBones, bones))
+        {
+            chains = new int[3][];
+            for (int s = 0; s < 3; s++)
+            {
+                var list = new List<int>();
+                for (int i = 0; i < bones.Length; i++)
+                    if (bones[i].Side == s) list.Add(i);
+                list.Sort((a, b) => bones[a].Key.CompareTo(bones[b].Key));
+                chains[s] = list.ToArray();
+            }
+            _chains = chains;
+            _chainBones = bones;
+        }
+        return chains[side];
+    }
 
     public static BirdRig Read(byte[] file)
     {
@@ -97,7 +123,7 @@ public sealed class BirdRig
 
     (int Bone, float Weight)[] Chain(int side, float value)
     {
-        var chain = Enumerable.Range(0, Bones.Length).Where(i => Bones[i].Side == side).OrderBy(i => Bones[i].Key).ToArray();
+        var chain = ChainFor(side);
         if (!float.IsFinite(value) || value <= Bones[chain[0]].Key) return [(chain[0], 1)];
         if (value >= Bones[chain[^1]].Key) return [(chain[^1], 1)];
         for (int j = 0; j + 1 < chain.Length; j++)
@@ -112,6 +138,59 @@ public sealed class BirdRig
         return [(chain[^1], 1)];
     }
 
+    // Allocation-free chain lookup for Pose(): writes 1 or 2 (bone, weight) pairs into the span.
+    int ChainInto(int side, float value, Span<(int Bone, float Weight)> into)
+    {
+        var chain = ChainFor(side);
+        var bones = Bones;
+        if (!float.IsFinite(value) || value <= bones[chain[0]].Key)
+        {
+            into[0] = (chain[0], 1);
+            return 1;
+        }
+        if (value >= bones[chain[^1]].Key)
+        {
+            into[0] = (chain[^1], 1);
+            return 1;
+        }
+        for (int j = 0; j + 1 < chain.Length; j++)
+        {
+            float a = bones[chain[j]].Key, b = bones[chain[j + 1]].Key;
+            if (value <= b)
+            {
+                float f = b > a ? (value - a) / (b - a) : 0;
+                into[0] = (chain[j], 1 - f);
+                into[1] = (chain[j + 1], f);
+                return 2;
+            }
+        }
+        into[0] = (chain[^1], 1);
+        return 1;
+    }
+
+    int WeightsInto(Vector3 p, Span<(int Bone, float Weight)> into)
+    {
+        int nBody = ChainInto(0, p.Z, into);
+        float ax = MathF.Abs(p.X);
+        if (!float.IsFinite(ax) || ax <= Shoulder) return nBody;
+        float k = WingPreset.Smooth((ax - Shoulder) / Blend);
+        float bodyScale = 1 - k;
+        Span<(int Bone, float Weight)> wing = stackalloc (int, float)[2];
+        int nWing = ChainInto(p.X > 0 ? 1 : 2, ax, wing);
+        int count = 0;
+        for (int i = 0; i < nBody; i++)
+        {
+            float w = into[i].Weight * bodyScale;
+            if (w > 0) into[count++] = (into[i].Bone, w);
+        }
+        for (int i = 0; i < nWing; i++)
+        {
+            float w = wing[i].Weight * k;
+            if (w > 0) into[count++] = (wing[i].Bone, w);
+        }
+        return count;
+    }
+
     /// <summary>Skins a mesh's positions and normals in place to clip / frame (the weights from each vertex's own bind position).</summary>
     public int Pose(OgreMesh ogre, int clip, int frame)
     {
@@ -119,6 +198,7 @@ public sealed class BirdRig
         var mats = Skin[clip][Math.Clamp(frame, 0, Skin[clip].Length - 1)];
         int moved = 0;
         var done = new HashSet<OgreVertexData>(ReferenceEqualityComparer.Instance);
+        Span<(int Bone, float Weight)> weights = stackalloc (int, float)[4];
         foreach (var data in new[] { ogre.SharedVertexData }.Concat(ogre.SubMeshes.Select(s => s.VertexData)))
         {
             if (data is null || !done.Add(data)) continue;
@@ -130,9 +210,9 @@ public sealed class BirdRig
                 if (at + 12 > pb.Data.Length) break;
                 var p = new Vector3(BitConverter.ToSingle(pb.Data, at), BitConverter.ToSingle(pb.Data, at + 4), BitConverter.ToSingle(pb.Data, at + 8));
                 if (!WildCore.Finite(p)) continue;
-                var w = Weights(p);
+                int nWeights = WeightsInto(p, weights);
                 var q = Vector3.Zero;
-                foreach (var (bone, weight) in w) q += Vector3.Transform(p, mats[bone]) * weight;
+                for (int i = 0; i < nWeights; i++) q += Vector3.Transform(p, mats[weights[i].Bone]) * weights[i].Weight;
                 Write(pb.Data, at, q);
                 if (ne is { } nn)
                 {
@@ -141,7 +221,7 @@ public sealed class BirdRig
                     {
                         var n = new Vector3(BitConverter.ToSingle(nn.Item2.Data, an), BitConverter.ToSingle(nn.Item2.Data, an + 4), BitConverter.ToSingle(nn.Item2.Data, an + 8));
                         var r = Vector3.Zero;
-                        foreach (var (bone, weight) in w) r += Vector3.TransformNormal(n, mats[bone]) * weight;
+                        for (int i = 0; i < nWeights; i++) r += Vector3.TransformNormal(n, mats[weights[i].Bone]) * weights[i].Weight;
                         if (WildCore.Finite(r) && r.LengthSquared() > 1e-12f) Write(nn.Item2.Data, an, Vector3.Normalize(r));
                     }
                 }
@@ -187,13 +267,21 @@ public sealed class BirdRig
     /// <summary>True when the birds are drawn on the rig: the switch is on and the bake is there.</summary>
     public static bool On => Driver.Settings.AnimatedBirds && Loaded is not null;
 
+    static readonly ConcurrentDictionary<(string Mesh, int Clip, int Frame), string> s_names = new();
+    const int MaxCachedNames = 4096;
+
     /// <summary>The game mesh's name with the rig marker before the texture mark.</summary>
     public static string Name(string mesh, RigFrame f, BirdRig rig)
     {
         int clip = Math.Clamp((int)f.Clip, 0, rig.Skin.Length - 1);
-        string tag = $"{Marker}{clip}.{f.Index(rig.Skin[clip].Length)}";
+        int frame = f.Index(rig.Skin[clip].Length);
+        var key = (mesh, clip, frame);
+        if (s_names.TryGetValue(key, out var cached)) return cached;
+        string tag = $"{Marker}{clip}.{frame}";
         int mark = mesh.IndexOf('?');
-        return mark < 0 ? mesh + tag : mesh[..mark] + tag + mesh[mark..];
+        string made = mark < 0 ? mesh + tag : mesh[..mark] + tag + mesh[mark..];
+        if (s_names.Count < MaxCachedNames) s_names.TryAdd(key, made);
+        return made;
     }
 
     public static bool Parse(string name, out string plain, out int clip, out int frame)

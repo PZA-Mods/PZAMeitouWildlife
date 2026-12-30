@@ -6,12 +6,15 @@
 // Wing poses (0.7.0, user 2026-11-27: "smoother ... less janky wing flapping"): fold levels in steps of 5 (so a landing folds and a take-off
 // opens over several frames, not in one snap) and a 16-frame wing beat (Flap: the span turned up and down about the shoulder, the tips lagging),
 // each its own variant made the same way. A pose is one int: 0 = the game's own mesh, 1..100 = a fold level, 101..116 = a flap frame.
+using System.Collections.Concurrent;
 using System.Numerics;
 
 namespace PZA.Wildlife.Meitou;
 
 public static class BirdFold
 {
+    static readonly ConcurrentDictionary<(string Mesh, int Pose), string> s_poseNames = new();
+    const int MaxCachedPoseNames = 512;
     /// <summary>The marker in a mesh name that asks for a folded variant: "birdtype1.mesh#pzafold100?texture.dds" (100 = fully folded).</summary>
     public const string Marker = "#pzafold";
     /// <summary>The fold levels used: full (landed) and half (a hop's wing flick).</summary>
@@ -23,10 +26,11 @@ public static class BirdFold
     public static bool CanFoldMesh(string? mesh)
     {
         if (string.IsNullOrWhiteSpace(mesh)) return false;
-        int mark = mesh.IndexOf('?');
-        string file = mark >= 0 ? mesh[..mark] : mesh;
-        int slash = file.LastIndexOfAny(['/', '\\']);
-        string name = slash >= 0 ? file[(slash + 1)..] : file;
+        ReadOnlySpan<char> file = mesh.AsSpan();
+        int mark = file.IndexOf('?');
+        if (mark >= 0) file = file[..mark];
+        int slash = file.LastIndexOfAny('/', '\\');
+        ReadOnlySpan<char> name = slash >= 0 ? file[(slash + 1)..] : file;
         return name.Equals("birdtype1.mesh", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -116,10 +120,22 @@ public static class BirdFold
     /// <summary>A mesh name for any pose (0 = the name as it is).</summary>
     public static string PoseName(string mesh, int pose)
     {
-        if (!IsFlap(pose, out int frame)) return pose <= 0 ? mesh : Name(mesh, pose);
+        if (!IsFlap(pose, out int frame))
+        {
+            if (pose <= 0) return mesh;
+            var foldKey = (mesh, pose);
+            if (s_poseNames.TryGetValue(foldKey, out var cachedFold)) return cachedFold;
+            string madeFold = Name(mesh, pose);
+            if (s_poseNames.Count < MaxCachedPoseNames) s_poseNames.TryAdd(foldKey, madeFold);
+            return madeFold;
+        }
+        var flapKey = (mesh, pose);
+        if (s_poseNames.TryGetValue(flapKey, out var cachedFlap)) return cachedFlap;
         int mark = mesh.IndexOf('?');
         string tag = FlapMarker + frame.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return mark < 0 ? mesh + tag : mesh[..mark] + tag + mesh[mark..];
+        string madeFlap = mark < 0 ? mesh + tag : mesh[..mark] + tag + mesh[mark..];
+        if (s_poseNames.Count < MaxCachedPoseNames) s_poseNames.TryAdd(flapKey, madeFlap);
+        return madeFlap;
     }
 
     /// <summary>Splits a fold- or flap-marked name into the game's own name and the pose; false for an unmarked or bad name.</summary>
